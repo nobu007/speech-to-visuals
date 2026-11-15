@@ -4655,6 +4655,105 @@ Phase 1-13 全13フェーズ完了（93/93タスク）。ソースファイル�
 
 ---
 
+### A156: Phase 194 — 図解タイプ検出精度の実測化（D-3 harness）と D-4/D-5 残課題の要件化（2026-09-03 第237回検証）
+
+- **判断**（出典ゼロ数値の発見 → 実測による置換 → 残る測定課題の要件化 → phantom feedback の裁決）:
+
+1. **QUALITY_METRICS §3.2「92%」は測定痕跡ゼロ**: AI Hub steering の anti-pattern「数値変更には実測 artifact が必須」に照らし、§3.2 Diagram Type Accuracy の Current 92% を支える測定器・dataset・run 記録が repo 内に一切存在しないことを確認。また §3.1 Transcription Accuracy の「~85%」も同様に出典なし（D-2 harness 導入済みなのに実測を待たず数値が残っていた — PR #96 の README「音声認識の現状」記述とも不整合）。→ §3.2 は D-3 harness で実測した **84.9%（28/33）** に置換、§3.1 は「未測定 — 実測待ち」に訂正（placeholder 経路は測定ではない）。数値の下方修正になったが、出典のない高値より出典付きの実測値を正典とする判断。
+2. **D-3 の設計**: dataset（33 case・正典 11 タイプ × 3・各タイプ ja/en）は human ground truth で detector 出力をラベルにしない。rule engine が "idea" keyword で mindmap を選ぶ general-en-1 など既知 miss を note 付きで残し、hard case 除外による水増しを構造的に防止。harness は production 経路（`DiagramDetector.detect(null, segments)`）を直接走査 — mock した detector を測っても生産の合意率にならないため。metric core は pure・決定論的（timestamp なし・confusion sort 全順序固定）で、空 run は throw（D-2 の fail-loud 契約と同一）。**実測 baseline は test に exact pin**（28/33・confusion 5 cell・2 回走査で summary 完全一致の決定論 witness 同梱）し、detector 変更が無 review の数値 drift を生む経路を遮断。
+3. **D-4/D-5 は要件化のみで次サイクルへ**: real-audio E2E regression（WER/RTF/総処理時間の JSON 報告・placeholder run は失敗扱い・WER は D-2 pure core に単一ソース化）を REQ-422、評価用音声コーパス（`public/audio/` = D-2 harness `--corpus` 既定・参照文字起こし同伴・ライセンス開示・コーパス空の WER 記録禁止）を REQ-423 として 🔵 提案ベースで要件化。TC-406/407 は `- [ ]` のままで born-DONE にしない。
+4. **REQ-480 は phantom と裁決**: make-run feedback が挙げた REQ-480 は `grep -rn 'REQ-480' specs/ src/ tests/ scripts/ docs/` で 0 件（memory の phantom-feedback trap パターン — 高水準の META-intent「未配線 UI の検出」は real だが番号実体なし）。実体のない REQ 番号を復元せず、本 Phase の要件化対象から除外。
+5. **open-handle trap の再実証**: detector import graph（gemini-analyzer → llm-service）は Node event loop を keep-alive するため、harness CLI は明示 `process.exit(0)` で終了（D-2 harness と同一 idiom・script 末尾に comment で根拠明記）。純粋 core の unit test は deferred import で graph を避けているため影響なし。
+6. **既知の放置 drift の申告**: `## 信頼性レベル分布`（🔵325件）と AC-10 末尾（🔵361件）は本 Phase 以前から乖離したまま（REQ-378〜395 追加時に双方未更新）。per-REQ 信頼性の機械再集計手段がなく pin もされていないため本 Phase では触れず、乖離の申告のみ（REQ-421〜423 の 🔵 3 件追加で実態はさらに +3）。集計の正典化は別 REQ すべき課題。
+
+- **根拠**: D-3 実装一式（`src/analysis/eval/diagram-type-eval-dataset.ts`・`scripts/measure-diagram-detection-accuracy.ts`・`tests/scripts/measure-diagram-detection-accuracy.test.ts`）・harness 実測 run（cases 33 / correct 28 / agreement 84.85%・confusions 5 cell・per-type recall 付き）・決定論確認（2 run の report が generatedAt 以外 byte-identical）・`NODE_OPTIONS='--experimental-vm-modules --max-old-space-size=4096' npx jest --config jest.config.cjs tests/scripts/measure-diagram-detection-accuracy.test.ts` 13/13 GREEN・tsc `-p tsconfig.app.json` / `-p tsconfig.test.json` 両 0・D-1/D-2 出典 PR #96（merged）。
+
+- **信頼性への影響**:
+
+- REQ-421 追加（🔵・実装 + 実測 baseline pin + 同一 PR 証拠引用）。REQ-422 / REQ-423 追加（🔵・提案ベース未実施）。
+- QUALITY_METRICS §3.2 が出典付き実測値に置換（92% → 84.9%）・§3.1 が未測定を正直に宣言。§8.5 新設（測定器と baseline-pin ratchet の記載）。
+- 残課題（引継ぎ）: D-4 実装（REQ-422・TC-406-01〜03）・D-5 コーパス整備（REQ-423・TC-407-01〜02）・信頼性レベル分布の正典化（上記 6.）。
+
+---
+
+### A157: Phase 196 — 生産 UI の到達可能性 — 未配線コンポーネントの裁決とビデオプレビューの要件化（2026-09-05 第238回検証）
+
+- **判断**（未配線 UI 全走査 → 個別事実確認 → wire-or-retire の要件化）:
+
+1. **make-run feedback の META-intent を本 Phase で実行**: feedback が再度挙げた REQ-480 に要件定義の実体は存在しない（repo 全 grep の hit は A156 / TASK-0313 の phantom 裁決記録と本 Phase での言及のみ — A156 判定 4 を再確認）。ただし高水準の意図「コンポーネントだけ存在して未マウント」な残件の src/components 一掃は real であり、前 Phase は phantom 番号の裁決のみで未実施だった。本 Phase は到達可能性全走査（entry chain `index.html` → `src/main.tsx` → `src/App.tsx`・React.lazy / component barrel なし・非 test import の追跡）で実体を確定した。
+2. **到達不能 6 件 + transitively unreachable 1 件を確認（2026-09-05 時点）**: VideoPreview（test-only・4 test file）・PipelineProgress（orphan・非 test import 零）・StageIndicator（唯一 consumer が orphan の PipelineProgress）・EnhancedFileUploader（orphan・drag-and-drop は mounted 側 AudioUploader.tsx:37/:55 が実装済みで機能重複）・PerformanceMetricsVisualization（orphan・AdminAnalyticsDashboard が同等表示を inline）・InteractiveResultViewer（guard test のみ）+ `ui/slider.tsx`（到達不能 pair のみが import）。主要な事実は本 file 編集前に直接検証済み（AudioUploader の drag-and-drop 実装・VideoRenderer.tsx:10 の未使用 Player import・AdminAnalyticsDashboard.tsx:78-86 の PMV 言及が comment のみ）。
+3. **VideoPreview が最重要 gap**: SYSTEM_CONSTITUTION.md ホワイトリスト「進捗表示・ビデオプレビュー・エラー表示」の中、ビデオプレビューの実体実装（SpeechToVisualsVideo の Remotion Player wrapper・seekbar・解像度切替・再生速度）が一度も生産 mount されず、reachable 側 VideoRenderer は Player を import したまま未使用（`@typescript-eslint/no-unused-vars: "off"` で潜在）— 憲法が約束する in-app preview が存在しない。REQ-426 として結線を要件化。
+4. **残り 5 件は wire-or-retire の個別裁決として要件化（REQ-425）**: 要件段階で wire/retire を固定すると設計検討（mount point・ProcessingStatus との役割分担・AdminAnalyticsDashboard との重複解消）を先取りするため、裁決の実行は (a) 全 production component が到達可能 or 削除済み (b) test-only 存置禁止 (c) 重複機能の単一ソース化 (d) 到達性回帰 test、の観測可能条件で縛り、個別 verdict は設計段階（kairo-design）で確定する。ただし証拠に基づく予備判定は本 entry に記録: EnhancedFileUploader は retire 濃厚（機能重複確定）・VideoPreview は wire 確定（REQ-426）・PipelineProgress / StageIndicator / PerformanceMetricsVisualization / InteractiveResultViewer は設計で裁決。
+5. **D-4〜D-6 chain との独立性を確認**: 到達不可能 UI の残件は TASK-0315〜0321（D-4/D-5/D-6 実装）とファイル・関心が重複しない。StreamingProcessor（TASK-0321 の UI 開示対象）は本走査で REACHABLE 確定済みであり、両 task chain は並行可能。
+6. **user-stories.md を更新しない（Phase 194/195 と同一判断）**: 本 Phase は既存 UI の実体化であり新規 user-facing 機能の story 追加に相当しない。AC-1〜AC-5 の「全74ストーリー」pin を崩す価値なし。ビデオプレビューの user 価値は REQ-426 の (a)〜(d) に展開済み。
+
+- **根拠**: 到達可能性全走査（非 test import 追跡・barrel/React.lazy 不在確認・Remotion Root.tsx の composition 登録確認）+ 個別検証（AudioUploader.tsx:37/:55 drag-and-drop・VideoRenderer.tsx:10 のみに hit する `Player` grep・AdminAnalyticsDashboard.tsx:78-86・eslint.config.js:26 の no-unused-vars off）+ 維持コスト実績（VideoPreview MM:SS guard 5c373b72・InteractiveResultViewer async-setState 3e4f3823・PerformanceMetricsVisualization quality-score 整合 691b77b2・TASK-0076 mobile 対応 b6234c36 が全て到達不能 code に投下済み）。
+
+- **信頼性への影響**:
+
+- REQ-425 / REQ-426 追加（🔵・提案ベース未実施・TC-409-01〜02 / TC-410-01〜02 は `- [ ]` のまま）。
+- A156 判定 4 の phantom 裁決を再確認しつつ、META-intent を実行する Phase を具現化 — feedback の指摘形（番号）と実体（未配線残件）を分離した。
+- 既知の放置 drift を申告（A156 判定 6 と同一）: `## 信頼性レベル分布`（🔵325件）と AC-10 末尾（🔵361件）は本 Phase でも未更新（REQ-425〜426 の 🔵 2 件追加で実態はさらに +2・正典化は別 REQ 課題のまま）。
+- 残課題（引継ぎ）: Phase 196 の設計（kairo-design — 個別 wire/retire verdict の確定・mount point・到達性 test の設計）と実装 TASK 分割（次回採番 TASK-0322〜）。
+
+---
+
+### A158: Phase 300 — 品質記録 §3 の出典整合要件化（REQ-427〜429）と D-6 完了に伴う REQ-424/TC-408 status 同期（2026-09-07 第239回検証）
+
+1. **要件対象の選定**: D-6（TASK-0318〜0321）完了後の requirements 段 gap として、TASK-0315〜0317 は実装 task（real-audio-e2e-regression spec に分割済み・REQ-422/423 は Phase 194 で要件化済み）で新規 REQ 不要、REQ-425/426 は Phase 196 設計待ち（kairo-design TASK-0322〜）。src 側の測定契約（REQ-391〜395）が撲滅した同一 class の doc 側残件 — `docs/architecture/QUALITY_METRICS.md` §3 出典ゼロ Current 値（Phase 43 commit 4dc6a265・2025-10-15 由来）— を本 run の対象とした（steering anti-pattern「数値変更には実測 artifact が必須」の doc 側適用）。
+2. **§3 残存値の実装検証（全 item に出典確認を実施）**: (a) §3.2 Entity F1 85% / Relationship Accuracy 90% / Edge Completeness 88% — ground truth 測定なし（`src/analysis/gemini-analyzer.ts:264-267` は heuristic 自己推定・`ExtendedPipelineMetrics.entityExtractionF1Score` は REQ-392 (a) で field ごと削除済み）(b) §3.4 Animation Smoothness「60fps」— `DEFAULT_FPS = 30`（`src/remotion/scene-synchronizer.ts:26`・Root.tsx composition・SYSTEM_CONSTITUTION「1080p/30fps」）と矛盾 (c) §3.3 Readability 95% / Bounds Efficiency 85% — 出典ゼロだが `calculateQualityMetrics`（REQ-391 (g)）の既存単一ソースがあり測定基盤化可能 → REQ-428 (d) §3.4 Scene Transition 4.5/5.0・Caption Readability 100% — visual assessment artifact なし (e) §3.1 Language Detection 95%・§3.2 Fallback 5% / Model Selection 90% — footnote 自身が target と明記（測定ではない）(f) §3.5 全項 — REQ-422 / TASK-0316 E2E 実測待ち（本 Phase からは独立・記載整合のみ扱う）。
+3. **REQ 分割（REQ-427〜429・TC-420〜422）**: REQ-427 = §3 全 Current 値への出典分類強制（実測証跡 / 設計値参照 / 未測定 / PENDING の 4 分類・項目別処置付き）、REQ-428 = §3.3 測定基盤（D-3 diagram harness と同一契約 — 既存 single source 委譲・fail-loud・baseline pin・§8.7 記載）、REQ-429 = 出典台帳 guard（TC-407-02 / D-3 baseline pin / REQ-395 three-way と同型・mutation witness 付き）。全て提案ベース `- [ ]`（born-DONE 禁止・0.6）。
+4. **採番**: Phase header は **Phase 300** — Phase 197〜299 は census/meta-loop 帯（REQ-396〜420 系譜・boundary-operator-census ほかが「Phase 197 (REQ-398) で確立した規約」として参照・architecture.md「REQ 番号帯の分裂」節）が占拠するため、本 requirements.md 正典帯は Phase 196 の次に 300 を採る（採番注記を Phase 300 context に明記）。REQ-427〜429（実 REQ max 426・REQ-480 は A156 判定 4 で phantom 確認済み）・TC-420〜422（dead-idiom-batch-census が TC-411〜419 を使用）は specs / src / tests / scripts 全域 grep で空きを確認済み。
+5. **REQ-424 / TC-408-01〜04 の status 同期（stale 解消）**: D-6 完了（TASK-0318: 2026-09-04・TASK-0319: 09-05・TASK-0320: 09-06〔commit 8328934a〕・TASK-0321: 09-07〔PR #112/#113〕・overview.md 全 Phase ✅・D-6 完納宣言は TASK-0321 baseline chain 記録〔PR #114〕）に伴い、REQ-424 suffix を ✅実装済へ、TC-408-01〜04 を `- [x]` + 完了 annotation へ更新（要件・検証内容の文面は verbatim 保持し末尾 status 表記のみ置換）。
+6. **user-stories.md を更新しない（Phase 194/195/196 と同一判断）**: 本 Phase は品質記録 doc の出典整合であり新規 user-facing 機能の story 追加に相当しない。AC-1〜AC-5 の「全74ストーリー」pin を崩す価値なし。
+
+- **根拠**: QUALITY_METRICS.md §3.1〜§3.5 全行の出典確認（§3.2 Diagram Type のみ REQ-421 で実測置換済み・他は 4dc6a265 Phase 43 由来のまま）+ 実装検証（scene-synchronizer.ts:26・gemini-analyzer.ts:264-267・enhanced-zero-overlap-layout.ts calculateQualityMetrics・§3.5 対応測定実装の不存在）+ D-6 完了記録（specs/streaming-real-asr-inference/tasks/ overview.md・TASK-0318〜0321.md・PR #102〜#104/#112〜#114）+ 番号空き確認（Phase 300 / REQ-427〜429 / TC-420〜422）。
+
+- **信頼性への影響**:
+
+- REQ-427〜429 追加（🔵・提案ベース未実施・TC-420-01〜02 / TC-421-01〜03 / TC-422-01〜02 は `- [ ]` のまま）。
+- REQ-424（suffix を 🔵 ✅実装済へ）・TC-408-01〜04（`- [x]` + 完了 annotation）の status 同期 — D-6 完了（2026-09-07 baseline chain 記録）直後の解消。
+- 既知の放置 drift を申告（A156/A157 と同一）: `## 信頼性レベル分布`（🔵325件）と AC-10 末尾（🔵361件）は本 Phase でも未更新（REQ-427〜429 の 🔵 3 件追加で実態はさらに +3・正典化は別 REQ 課題のまま）。
+- 残課題（引継ぎ）: Phase 196 の設計（kairo-design — REQ-425/426・次回採番 TASK-0322〜）と Phase 300 の設計・実装（kairo-design → kairo-tasks → kairo-implement）。
+
+---
+
+### A159: Phase 301 — 品質集計の placeholder 減点要件化（REQ-430 / TC-423・AX-3 / steering D-3）（2026-09-07 第240回検証）
+
+1. **要件対象の選定**: make-run feedback のゼロコミット判定（前 iteration は worktree 到着時点で tree 完全 clean・substantive commit 無し）を受け、steering prioritized deliverables の残未実装項目から選定。D-1（gated real whisper 推論・PR #96/#127）・D-2（WER harness・PR #96）・D-5（RecoveryStrategyChain 接続・PR #131）は main 済み。directive 本文の T-001「D-1 実装」は停滞系譜 stale 指示（到着時点で実装済み）として破棄し、残る **D-3 [fix/A]「品質集計に placeholder 減点を導入」**（= D-5 設計が A5/A6 で「AX-3 接続点」として明示した後段 feature）を要件化対象とした。feedback の TASK-0394〜0397 / validators.py / audit_doc_concept_claims は本 repo（TypeScript）に grep ゼロヒットの cross-repo phantom として処理（HIGH-LEVEL direction のみ採用）。
+2. **実装検証（gap が実在することの確認）**: (a) `getRecoveryOutcome()`（transcriber.ts:266）は src 全域 grep で消費者ゼロ — TASK-0325 が AX-3 接続点として設計・実装した getter が未接続 (b) 正典 estimator `estimateTranscriptionAccuracy`（quality-estimators.ts）は success + scenes のみの構造 proxy（成功 + scenes ≥1 → 固定 0.90）で disclosed placeholder 終端を区別しない (c) 0.90 は learner improvement threshold 0.85 / real-time monitor blocker threshold 0.85 を常に上回り、ASR 全滅 run の gate が green 通過 — quality-estimators.ts header 自身が permanently-green gate class と警告する現行残件・REQ-364/368 が monitor 側で閉じた同種の pipeline 側穴 (d) 3 経路（main-pipeline.ts:398・simple-pipeline.ts:612・framework-integrated-pipeline.ts:342 委譲）が同一 estimator を消費 — 減点の単一ソース適用が可能 (e) real-time-performance-monitor は REQ-368 設計決定で estimator proxy を意図的に消費しないため減点対象外（二重適用なし）。
+3. **REQ 分割（REQ-430 単一・TC-423-01〜04）**: 減点の中核（(a) getRecoveryOutcome 単一ソース消費・(b) estimator 単一ソースで 3 経路適用・(c) fail-closed 閾値 0.85 未満 + named constant・(d) 非 placeholder run 不影響・(e) TranscriptionResult 形状不変〔SD5/A5 継承〕・(f) mutation witness）を単一 REQ に統合 — steering D-3 は単一 deliverable であり分割の根拠なし（Phase 300 が 3 REQ なのは §3.1〜§3.5 項目別処置という対象構造による）。全て提案ベース `- [ ]`（born-DONE 禁止・0.6）。
+4. **採番**: REQ-430 / TC-423 は D-5 設計（design-interview A6・TASK-0325）が「fallback-recovery line の正典採番は requirements phase の残課題」として予約した番号をそのまま使用 — D-5 接続自体は TASK-0325 で実装・test pin 済みのため回顧要件化（born-DONE）に当たり、同 reservation は同 line の未実装後段（AX-3 / D-3）への充当で閉じる。Phase 301・REQ-431・TC-424 は specs / src / tests / scripts / docs 全域 grep で空きを確認済み。
+5. **user-stories.md を更新しない（Phase 194/195/196/300 と同一判断）**: 本 Phase は品質集計の正直性（内部信号の fail-closed 化）であり新規 user-facing 機能の story 追加に相当しない。AC-1〜AC-5 の「全74ストーリー」pin を崩す価値なし。
+
+- **根拠**: steering D-3 [fix/A]（AI_HUB_DEVELOPMENT_DIRECTION prioritized deliverables）+ D-5 設計正本（specs/asr-fallback-recovery-order/ architecture.md「AX-3（品質集計の placeholder 減点）は getRecoveryOutcome() を消費する後段 feature」・design-interview A5/A6・TASK-0325.md「後続タスク: AX-3 は getRecoveryOutcome() の消費側」）+ 実装検証（transcriber.ts:266 getter 消費者ゼロ・quality-estimators.ts:47-53 固定 0.90・main-pipeline.ts:398 / simple-pipeline.ts:612 / framework-integrated-pipeline.ts:342 の 3 経路・real-time-performance-monitor.ts REQ-368 除外決定）+ 番号空き確認（Phase 301 / REQ-430 は A6 予約番号の転用・REQ-431 / TC-424 空き）。
+
+- **信頼性への影響**:
+
+- REQ-430 追加（🔵・提案ベース未実施・TC-423-01〜04 は `- [ ]` のまま）— D-5 A6 の「正典採番残課題」を閉じ、fallback-recovery line に正典 REQ が付いた。
+- 既知の放置 drift を申告（A156〜A158 と同一）: `## 信頼性レベル分布`（🔵325件）と AC-10 末尾（🔵361件）は本 Phase でも未更新（REQ-430 の 🔵 1 件追加で実態はさらに +1・正典化は別 REQ 課題のまま）。
+- 残課題（引継ぎ）: Phase 301 の設計・実装（kairo-design → kairo-tasks → kairo-implement・TC-423-01〜04 RED→GREEN）。既存 Phase 196（REQ-425 wire-or-retire 実装待ち・REQ-426 のみ履行済み）・Phase 300（REQ-427〜429 実装待ち）と並ぶ requirements backlog。
+
+---
+
+### A160: Phase 302 — 品質集計実測信号の monitor 接続要件化（REQ-431 / TC-424・REQ-430 後段）（2026-09-07 第241回検証）
+
+1. **要件対象の選定**: make-run feedback のゼロコミット判定を受け、steering prioritized deliverables の残状況を再確認 — D-1（gated real whisper 推論・PR #96/#127）・D-2（WER harness・PR #96）・D-3（placeholder 減点・REQ-430/PR #134）・D-5（RecoveryStrategyChain 接続・PR #131）は main 済み、D-4（実ASR E2E 再検証）は Phase 194 で REQ-422/423 として要件化済みかつ `specs/real-audio-e2e-regression/` に設計（architecture.md・AC-D4/D5）と TASK-0315〜0317 split が存在する実装待ち状態 = 要件段階の再対象化は重複。よって Phase 301 が明示的に残した monitor 側後段（A159 実装検証 (e)「real-time-performance-monitor は REQ-368 設計決定で estimator proxy を意図的に消費しないため減点対象外」）のうち、REQ-430 の merge で除外根拠が消滅した transcriptionAccuracy producer を選定。feedback の anchor parentage 正式化・inject-spine-anchors 拒否指定は make-run 実行系（hub 側 harness）への指示であり本 repo には適用対象 file が存在しないため HIGH-LEVEL direction のみ採用（対象シンボル grep ゼロヒットを確認済み）。
+2. **実装検証（gap が実在することの確認）**: (a) monitor `getSnapshot().quality.transcriptionAccuracy` は real-time-performance-monitor.ts:718 で無条件 `null` — REQ-364 の finite-or-null 契約のまま producer なし (b) REQ-430 wiring（b8660230）は 3 経路とも `recordPipelineQuality` と同一の定義点で減点後値を計算済み（main-pipeline.ts:398-412・simple-pipeline.ts:608-620・framework-integrated-pipeline.ts:288 + 347-350 の private 委譲）— monitor へは scenes/overlap のみ報告し減点後 accuracy は破棄されている (c) REQ-368 除外の根拠（field doc real-time-performance-monitor.ts:163-168「estimator proxy の 0.90 は 0.85 blocker threshold を常に上回る」）は REQ-430 の 0.5 減点で消滅 — 信号は ASR 生存 run（0.90）と ASR 全滅 run（placeholder 終端 0.5・失敗 0）を区別する (d) adaptive Transcription Accuracy gate（gte 0.85・blocker・adaptable）は METRIC UNAVAILABLE 恒久で実値評価が一度もなく、`updateAdaptiveThresholds` は null round skip（REQ-364）のまま実 round を学習していない (e) `avgSceneQuality` に正典 formula なし（`estimateLabelReadability`・`countNodeOverflow`・`countDanglingLayoutEdges` は実測できるが重み付け構成は未裁決）→ scope 外継続が正当。REQ-372 設計決定の「将来の計装 TASK が fail-closed 表示を消すトリガー」は transcriptionAccuracy について発火済み。
+3. **REQ 分割（REQ-431 単一・TC-424-01〜04）**: producer wiring は単一 deliverable であり分割の根拠なし（Phase 301 と同構造）。要件は (a) 報告値単一ソース・(b) 3 経路・(c) finite-or-null 継続・(d) gate 実値評価と適応学習・(e) avgSceneQuality scope 外・(f) 外部契約不変・(g) mutation witness の 7 項。全て提案ベース `- [ ]`（born-DONE 禁止・0.6）。
+4. **採番**: Phase 302・REQ-431・TC-424 は specs / src / tests / scripts / docs 全域 grep で空きを確認済み（A159 が次番として申告済みの番号をそのまま使用・予約番号の転用なし）。A160 は interview 連番（第241回検証）。
+5. **user-stories.md を更新しない（Phase 194〜301 と同一判断）**: 本 Phase は内部監視信号の実測化（operator 面の fail-closed 解消）であり新規 user-facing 機能の story 追加に相当しない。既存 story pin を崩す価値なし。
+
+- **根拠**: REQ-364/368（producer-less fail-closed 設計決定）+ REQ-372（layoutOverlapRate producer の同型実装・「将来の計装 TASK がトリガー」明記）+ REQ-430 実装（b8660230・PR #134・2026-09-07 merge — estimator 減点の単一ソース確立）+ 実装検証（real-time-performance-monitor.ts:718 無条件 null・:163-168 除外根拠 doc・3 経路の減点後値計算 site）+ 番号空き確認（Phase 302 / REQ-431 / TC-424 / A160）。
+
+- **信頼性への影響**:
+
+- REQ-431 追加（🔵・提案ベース未実施・TC-424-01〜04 は `- [ ]` のまま）— REQ-372 が定義した計装トリガーの transcriptionAccuracy 側の発火を正典 REQ として記録。
+- 既知の放置 drift を申告（A156〜A159 と同一）: `## 信頼性レベル分布`（🔵325件）と AC-10 末尾（🔵361件）は本 Phase でも未更新（REQ-431 の 🔵 1 件追加で実態はさらに +1・正典化は別 REQ 課題のまま）。
+- 残課題（引継ぎ）: Phase 302 の設計・実装（kairo-design → kairo-tasks → kairo-implement・TC-424-01〜04 RED→GREEN）。既存 requirements backlog と並列: Phase 196（REQ-425 wire-or-retire）・Phase 300（REQ-427〜429）・Phase 194（REQ-422/423 = steering D-4 実ASR E2E・TASK-0315〜0317 実装待ち）・`avgSceneQuality` 正典 formula の設計裁決（将来 Phase）。
+
+---
+
 ## 関連文書
 
 - **要件定義書**: [requirements.md](requirements.md)

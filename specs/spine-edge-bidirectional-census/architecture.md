@@ -9,7 +9,7 @@
 <!-- spine:anchor:end -->
 
 **作成日**: 2026-08-27
-**最終更新**: 2026-09-02（hub spine-feature pass — Acceptance criteria 節を新設。実装済み guard の verified reality を 2026-09-02 実測値〈31/31 green・在庫 383/374/130/130・violations 0〉とともに正文化。前回 2026-08-27: kairo-design session A127 — interface / verification 節を architecture.md へ昇格。REQ-402 で確定した 7 violation kind に REQ-406（Phase 209）で追加された 2 kind を含む 8 kind 体制を整理し、`auditSpineEdges` の 4 段階 pass の検証プロトコルを明文化）
+**最終更新**: 2026-09-03（rebase 統合 — PR #96 の判定移転版 criteria と 2026-09-02 実測値版 criteria の重複を解消し後者に一本化）。2026-09-02（hub spine-feature pass — Acceptance criteria 節を新設。実装済み guard の verified reality を 2026-09-02 実測値〈31/31 green・在庫 383/374/130/130・violations 0〉とともに正文化。前回 2026-08-27: kairo-design session A127 — interface / verification 節を architecture.md へ昇格。REQ-402 で確定した 7 violation kind に REQ-406（Phase 209）で追加された 2 kind を含む 8 kind 体制を整理し、`auditSpineEdges` の 4 段階 pass の検証プロトコルを明文化)
 **関連要件定義**: [requirements.md](requirements.md)
 **分析記録**: [interview-record.md](interview-record.md)
 

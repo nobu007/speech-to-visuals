@@ -2172,4 +2172,118 @@ describe('jest-pattern conformance (real @jest/pattern module) — eval follow-u
     }
     expect(evaluateNpmTestPatterns('"concept[- ]sync"').ok).toBe(true);
   });
+
+  // One grammar, two readers: this leg's `.test()` checks the form, the
+  // binding census below reads the same capture groups, so the form contract
+  // and the pointer contract cannot drift into two definitions.
+  const CI_RUN_FORM =
+    /^ci-run:https:\/\/github\.com\/nobu007\/speech-to-visuals\/actions\/runs\/(\d+) \(PR #(\d+) checks 全 SUCCESS/;
+
+  it('claims: ci-run preconditions stay machine-readable — scheme, run id, and PR binding are one grammar (2-phase closure evidence)', () => {
+    // Test-stage follow-up (run 20260906-174248-544001): the 2-phase closure
+    // 定型 (established by baseline iter3, PR #114) records a merged PR's CI
+    // run URL in the claim's `preconditions` so the evidence is re-verifiable
+    // without parsing prose — applied to the PR #117 reland claim and then
+    // the PR #119 core-split reland claim (commit 8838e3dd, this run's
+    // implement stage). That append had no pinned contract: nothing REDs if a
+    // future appender drops the `ci-run:` scheme, links the URL bare, or
+    // points at another repo — every semantic leg above stays green because
+    // JSON.parse is shape-blind to string content. The grammar pins what
+    // makes the entry machine-readable: `ci-run:` scheme + this repo's
+    // actions/runs path + numeric run id + the `(PR #N checks 全 SUCCESS`
+    // binding parenthetical. The trigger is any precondition CONTAINING
+    // `actions/runs` OR self-prefixed `ci-run:` — an actions URL in any form
+    // (prefixed, bare, markdown-linked) must be full-form, and the prefix
+    // alone is a promise: a `ci-run:` entry with no URL behind it REDs too
+    // (pre-fix it rode the census unchecked). Prose-only conditions (no URL,
+    // no prefix) stay free-form by design. The closure's phase sequencing
+    // (claim first lands with `preconditions:[]`; the URL is appended after
+    // checks green) is why the census pins the entries that HAVE a URL
+    // instead of demanding one from every recovery-tagged claim: dropping an
+    // already-recorded URL is evidence loss (census REDs), and appending a
+    // new one REDs until the pin is consciously bumped. RED-verified by
+    // mutation: stripping the `ci-run:` prefix trips the grammar leg;
+    // reverting 8838e3dd's preconditions back to `[]` trips the census.
+    const ciRunClaimRunIds: string[] = [];
+    const malformed: string[] = [];
+    for (const line of claimLines) {
+      const claim = JSON.parse(line) as Claim & {
+        run_id: string;
+        preconditions?: string[];
+      };
+      const preconditions = claim.preconditions ?? [];
+      if (preconditions.some((entry) => entry.startsWith('ci-run:'))) {
+        ciRunClaimRunIds.push(claim.run_id);
+      }
+      for (const entry of preconditions) {
+        if (!entry.includes('actions/runs') && !entry.startsWith('ci-run:'))
+          continue;
+        if (!CI_RUN_FORM.test(entry)) {
+          malformed.push(`${claim.source}: ${entry.slice(0, 60)}…`);
+        }
+      }
+    }
+    expect(malformed).toEqual([]);
+    expect(ciRunClaimRunIds).toEqual([
+      '2026-09-07T02:00:00Z', // PR #114 — baseline iter3 (定型の初出)
+      '2026-09-07T03:00:00Z', // PR #117 — phase-300 reland
+      '2026-09-07T04:00:00Z', // PR #119 — core-split boundary reland (8838e3dd)
+      '2026-09-07T06:00:00Z', // PR #123 — TASK-0322 post-merge baseline
+      '2026-09-07T07:00:00Z', // PR #124 — ci-run binding leg (test stage)
+      '2026-09-07T08:00:00Z', // PR #126 — grammar prefix axis + dual-bump 再実測 (iter2)
+      '2026-09-07T09:00:00Z', // PR #130 — dual-bump 定型化 + 3rd RED 再実測 (baseline cycle)
+      '2026-09-07T10:00:00Z', // PR #134 — REQ-430 implement stage (dual bump 4 回目)
+      '2026-09-07T11:00:00Z', // PR #135 — dual-bump 5 回目 (test stage 検証)
+      '2026-09-07T12:00:00Z', // PR #136 — dual-bump 6 回目 (test stage iter2 検証)
+      '2026-09-07T13:00:00Z', // PR #137 — dual-bump 7 回目 (baseline 検証)
+      '2026-09-07T14:00:00Z', // PR #142 — dual-bump 8 回目 (baseline 検証・7 回目 RED は closure commit で実測)
+      '2026-09-07T15:00:00Z', // PR #144 — dual-bump 9 回目 (test stage 検証)
+      '2026-09-07T16:00:00Z', // PR #145 — dual-bump 10 回目 (test stage 検証)
+      '2026-09-07T17:00:00Z', // PR #146 — dual-bump 11 回目 (test stage 検証)
+    ]);
+  });
+
+  it('claims: ci-run census binds each run_id to its exact actions run and PR — a rewritten URL REDs, not just a malformed one', () => {
+    // Test-stage follow-up (run 20260906-193657-756267, implement b304863b =
+    // PR #123's 3→4 census bump): the grammar leg above pins the FORM and the
+    // run_id census pins WHICH claims carry a URL, but neither pins the
+    // pointer itself — swapping any recorded URL for a different
+    // well-formed actions run id keeps both green while the machine-readable
+    // evidence silently points elsewhere. The 2-phase closure's audit value
+    // IS the pointer, so the census grows a binding axis: run_id →
+    // (actions run id, PR number), exact-pinned beside the run_id array it
+    // completes. A future URL append bumps BOTH pins in one conscious edit
+    // (adjacent legs, same file) — bumping one without the other REDs the
+    // stale leg. RED-verified by mutation: editing the run digits inside a
+    // claims.ndjson precondition (…34054608558 → …34054608559) trips ONLY
+    // this leg, with the grammar and census legs green.
+    const bindings: Array<[string, string, string]> = [];
+    for (const line of claimLines) {
+      const claim = JSON.parse(line) as Claim & {
+        run_id: string;
+        preconditions?: string[];
+      };
+      for (const entry of claim.preconditions ?? []) {
+        const matched = CI_RUN_FORM.exec(entry);
+        if (matched) bindings.push([claim.run_id, matched[1], matched[2]]);
+      }
+    }
+    expect(bindings).toEqual([
+      ['2026-09-07T02:00:00Z', '34044355255', '114'], // PR #114 — baseline iter3 (定型の初出)
+      ['2026-09-07T03:00:00Z', '34047886832', '117'], // PR #117 — phase-300 reland
+      ['2026-09-07T04:00:00Z', '34048776764', '119'], // PR #119 — core-split boundary reland
+      ['2026-09-07T06:00:00Z', '34054608558', '123'], // PR #123 — TASK-0322 post-merge baseline
+      ['2026-09-07T07:00:00Z', '34056353082', '124'], // PR #124 — binding leg 新設 (dual bump 初回)
+      ['2026-09-07T08:00:00Z', '34057620069', '126'], // PR #126 — grammar prefix axis (dual bump 2 回目)
+      ['2026-09-07T09:00:00Z', '34059443591', '130'], // PR #130 — AGENTS.md 定型化 (dual bump 3 回目)
+      ['2026-09-07T10:00:00Z', '34071349412', '134'], // PR #134 — REQ-430 implement (dual bump 4 回目)
+      ['2026-09-07T11:00:00Z', '34072961120', '135'], // PR #135 — dual bump 5 回目 (test stage 検証)
+      ['2026-09-07T12:00:00Z', '34074316933', '136'], // PR #136 — dual bump 6 回目 (test stage iter2 検証)
+      ['2026-09-07T13:00:00Z', '34075810809', '137'], // PR #137 — dual bump 7 回目 (baseline 検証)
+      ['2026-09-07T14:00:00Z', '34084302232', '142'], // PR #142 — dual bump 8 回目 (baseline 検証・7 回目 RED は closure commit で実測)
+      ['2026-09-07T15:00:00Z', '34087008200', '144'], // PR #144 — dual bump 9 回目 (test stage 検証)
+      ['2026-09-07T16:00:00Z', '34088039373', '145'], // PR #145 — dual bump 10 回目 (test stage 検証)
+      ['2026-09-07T17:00:00Z', '34089035460', '146'], // PR #146 — dual bump 11 回目 (test stage 検証)
+    ]);
+  });
 });

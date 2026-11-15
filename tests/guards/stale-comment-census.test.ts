@@ -167,10 +167,10 @@ const ALLOWED: Record<string, string> = {
     '`legacy 0 return silently classified the metric` — HISTORICAL confession that the fix (REQ-178) already addressed; the file now returns null on Infinity, the comment is the WHY.',
   'src/visualization/layout-utils.ts:616':
     '`legacy LayoutEngine→DagreLayoutStrategy` — descriptive reference to the predecessor strategy that the new engine delegates to.',
-  'src/pipeline/main-pipeline.ts:647':
+  'src/pipeline/main-pipeline.ts:672':
     '`adaptive processor deprecated` paired with the still-callable function body — the call site keeps the public surface working while the inner implementation moved out; the in-source `executeWithAdaptation` removed in the same line set is the resolution (resolved).',
-  'src/pipeline/main-pipeline.ts:682':
-    '`executeWithAdaptation() removed as adaptive processor deprecated` — this IS the resolution comment for line 647; the comment documents the done state.',
+  'src/pipeline/main-pipeline.ts:707':
+    '`executeWithAdaptation() removed as adaptive processor deprecated` — this IS the resolution comment for the sister entry above; the comment documents the done state.',
   'src/visualization/strategies/DagreLayoutStrategy.ts:62':
     '`deprecated w/h` describes the OUTPUT contract that the upstream dagre library still emits — not the local code; the local strategy reads `width`/`height` and the comment notes the upstream still echoes the old names.',
   'src/quality/regression-detector.ts:318':
@@ -187,8 +187,8 @@ const ALLOWED: Record<string, string> = {
     '`legacy code returned met when any key supplied a checkable value` — historical confession whose fix is the new met-when-zero-and-only-zero logic on the same lines.',
   'src/quality/quality-gate.ts:644':
     '`legacy ?? 0 manufactured a 0ms offset` — WHY-comment for the change to null on missing input; the fix is in this file.',
-  'src/transcription/browser-transcriber.ts:273':
-    '`File-based transcription API (legacy)` — descriptive of a deliberately-kept entry point; the body delegates to the modern browser path.',
+  'src/transcription/browser-transcriber.ts:274':
+    '`File-based transcription API (legacy)` — descriptive of a deliberately-kept entry point; the body delegates to the shared web-speech file engine (TASK-0318).',
   'src/visualization/strategy-edges.ts:277':
     '`legacy point-array anchors` — descriptive of the upstream contract that the local helper still accepts; the legacy form is intentionally supported.',
   'src/visualization/strategies/FlowchartLayoutStrategy.ts:97':
@@ -203,8 +203,10 @@ const ALLOWED: Record<string, string> = {
   // ── CONFESSION axis (would-be-calculated / simulated / placeholder narration)
   'src/monitoring/performance-dashboard.ts:230':
     '`0.95 // Would be calculated from actual results` — quoted inside a backtick narration of REQ-391 history; the dashboard NO LONGER publishes that number, the comment narrates the fix.',
-  'src/transcription/whisper-transcriber.ts:290':
-    '`placeholder text with no ASR behind it` — DISCLOSURE of a deliberate UX placeholder; the placeholder is INTENTIONAL (no live ASR backend in this build path) — the README it references documents the limit.',
+  'src/transcription/whisper-transcriber.ts:588':
+    '`placeholder text with no ASR behind it` — DISCLOSURE of the deliberate fallback emitter: when the gated whisper.cpp inference (attemptRealInference) is unavailable or failed, this path emits fixed sentences and the result carries `placeholder: true` (README「音声認識の現状」); the comment documents that limit.',
+  'src/transcription/whisper-transcriber.ts:487':
+    '`placeholder emitters below.` — same disclosure family one branch up: the transcribe() narration of where control lands when the real inference attempt returns null; the `placeholder: true` that branch sets is the pipeline\'s routing signal, not a confession of dead code.',
   'src/visualization/enhanced-zero-overlap-layout.ts:1199':
     '`// Simulated` constants published frozen numbers as readings` — quoted inside a backtick narration of REQ-391 history; the layout NO LONGER publishes simulated constants, the comment narrates the fix.',
 };

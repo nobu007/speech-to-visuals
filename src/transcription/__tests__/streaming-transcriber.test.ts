@@ -8,8 +8,38 @@
 
 // ---------- Mock setup for browser APIs ----------
 
-import type { TranscriptionSegment } from '../types';
+// Module-scoped jest (not the global bridge from setupJestGlobals.ts):
+// relative-specifier unstable_mockModule resolves against the CALLING file,
+// and the bridged global attributes the call to the setup file instead.
+import { jest } from '@jest/globals';
+import type { TranscriptionSegment, TranscriptionResult } from '../types';
+// Type-only import from the engine module (NOT a local restatement): the
+// mockImplementation hooks below are annotated with the engine's own
+// interface, so the hook names here have a single source instead of a
+// drifting local copy. `import type` is erased at runtime — it does not
+// bypass the unstable_mockModule wiring below. NOTE: drift detection in CI
+// stays BEHAVIORAL, not compile-time — this file lives under
+// src/**/__tests__/**, which both tsc configs exclude, and ts-jest runs
+// transpile-only (isolatedModules), so a renamed engine hook is caught by
+// the onError/partial-final legs going RED when the hook stops firing,
+// not by the compiler.
+import type { WebSpeechFileHooks } from '../web-speech-file-transcription';
 import { fireAudioMetadata, fireAudioError } from './audio-mock-helpers';
+
+// TASK-0319 routing legs mock the two delegation targets so the ROUTING is
+// under test, not the engines (their own contracts are pinned in
+// web-speech-file-transcription.test.ts and whisper-transcriber.test.ts).
+// ESM: jest.mock is a no-op — unstable_mockModule + the dynamic import in
+// loadModule() wire these into the SUT's import graph.
+const mockTranscribeFileWithWebSpeech = jest.fn();
+jest.unstable_mockModule('../web-speech-file-transcription', () => ({
+  transcribeFileWithWebSpeech: mockTranscribeFileWithWebSpeech,
+}));
+
+const mockWhisperTranscribe = jest.fn();
+jest.unstable_mockModule('../whisper-transcriber', () => ({
+  whisperTranscriber: { transcribe: mockWhisperTranscribe },
+}));
 
 type MockSpeechRecognitionInstance = {
   continuous: boolean;
@@ -116,6 +146,11 @@ describe('StreamingTranscriber', () => {
 
   beforeEach(() => {
     jest.restoreAllMocks();
+    // restoreAllMocks does not clear plain jest.fn() call history — the
+    // routing mocks (module-level, shared across every test in this file)
+    // must start each test clean or `not.toHaveBeenCalled()` legs leak.
+    mockTranscribeFileWithWebSpeech.mockReset();
+    mockWhisperTranscribe.mockReset();
     mockRecognitionInstance = createMockRecognition();
     MockSpeechRecognition.mockImplementation(() => mockRecognitionInstance);
     mockAudioInstance = createMockAudio();
@@ -441,7 +476,7 @@ describe('StreamingTranscriber', () => {
       expect(result.segments.length).toBe(0);
     });
 
-    it('throws error when audio file fails to load', async () => {
+    it('resolves with a disclosed empty placeholder when audio fails to load (TASK-0319)', async () => {
       await loadModule();
 
       const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
@@ -450,7 +485,13 @@ describe('StreamingTranscriber', () => {
 
       fireAudioError(mockAudioInstance);
 
-      await expect(promise).rejects.toThrow('Streaming transcription failed: Failed to load audio file');
+      // A duration-probe failure no longer rejects the run: no ASR ran, so
+      // the honest outcome is the disclosed placeholder with an empty
+      // segment plan (dataflow.md error flow), never a thrown error.
+      const result = await promise;
+      expect(result.success).toBe(true);
+      expect(result.placeholder).toBe(true);
+      expect(result.segments).toEqual([]);
     });
 
     it('continues processing when a chunk fails', async () => {
@@ -473,7 +514,7 @@ describe('StreamingTranscriber', () => {
       expect(result).toHaveProperty('segments');
     });
 
-    it('handles multiple chunks with progress updates', async () => {
+    it('emits exactly one completion progress event regardless of chunk count (TASK-0319 SD3)', async () => {
       await loadModule();
       mockAudioInstance.duration = 10;
 
@@ -490,8 +531,13 @@ describe('StreamingTranscriber', () => {
 
       await promise;
 
-      // With 10s audio and 3s chunks (no overlap), should have ~4 chunks
-      expect(onProgress.mock.calls.length).toBeGreaterThanOrEqual(3);
+      // 10s audio / 3s chunks (~4 chunks) still yields ONE completion event
+      // on the placeholder path — per-chunk stagger was synthetic progress,
+      // never a real measurement (SD3).
+      expect(onProgress).toHaveBeenCalledTimes(1);
+      const progress = onProgress.mock.calls[0][0];
+      expect(progress.totalDuration).toBe(10000);
+      expect(progress.segmentCount).toBeGreaterThan(0);
     });
 
     it('computes averageConfidence in progress', async () => {
@@ -535,6 +581,643 @@ describe('StreamingTranscriber', () => {
 
       expect(typeof result.text).toBe('string');
       expect(result.text!.length).toBeGreaterThan(0);
+    });
+  });
+
+  // ------------------------------------------------
+  // transcribeStream environment routing (TASK-0319 / TC-408-01・TC-408-03)
+  //
+  // REQ-424: transcribeStream routes by environment instead of simulating a
+  // chunk loop everywhere:
+  //   経路1 browser + File + Web Speech constructors → shared file engine
+  //          (transcribeFileWithWebSpeech), real per-final events only
+  //   経路2 Node → whisperTranscriber.transcribe delegation; the whisper
+  //          gate being closed (placeholder: true) falls through to 経路3
+  //   経路3 no ASR available → disclosed placeholder (fixed sentences,
+  //          PLACEHOLDER_CHUNK_CONFIDENCE, result.placeholder === true)
+  // ------------------------------------------------
+  describe('transcribeStream routing (TASK-0319)', () => {
+    // Disclosure-content pin (TC-408-03 leg form), single definition: a
+    // placeholder outcome is honest only if every segment is a streaming-side
+    // fixed sentence carrying the disclosed PLACEHOLDER_CHUNK_CONFIDENCE —
+    // a bare "segments exist" claim could hide a non-placeholder fake run.
+    // The five placeholder legs below share this helper instead of
+    // restating the for-loop, so the fixed-sentence prefix and the
+    // confidence source have exactly one home in this file (breaking the
+    // fixed sentence in src/ turns all five legs RED — mutation-verified).
+    // If this ever outgrows this describe block, extract it under tests/
+    // (type-checked include) — src/**/__tests__ files are never
+    // type-checked (AGENTS.md テスト規約).
+    const assertPlaceholderDisclosure = (result: TranscriptionResult) => {
+      expect(result.segments!.length).toBeGreaterThan(0);
+      for (const segment of result.segments!) {
+        expect(segment.confidence).toBe(StreamingTranscriberModule.PLACEHOLDER_CHUNK_CONFIDENCE);
+        expect(segment.text).toContain('Processed segment');
+      }
+    };
+
+    it('browser File run delegates to the shared Web Speech engine and forwards per-final events (TC-408-01 a)', async () => {
+      await loadModule();
+      mockAudioInstance.duration = 10;
+
+      const seg1: TranscriptionSegment = { id: 0, start: 0, end: 2100, text: 'first utterance', confidence: 0.9 };
+      const seg2: TranscriptionSegment = { id: 1, start: 2100, end: 4200, text: 'second utterance', confidence: 0.85 };
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          hooks?.onFinalSegment?.(seg1);
+          hooks?.onFinalSegment?.(seg2);
+          return [seg1, seg2];
+        },
+      );
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+      const onProgress = jest.fn();
+      const onSegment = jest.fn();
+
+      const promise = transcriber.transcribeStream(file, onProgress, onSegment);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // Delegation goes to the SINGLE-SOURCE engine (TASK-0318)
+      expect(mockTranscribeFileWithWebSpeech).toHaveBeenCalledTimes(1);
+      expect(mockTranscribeFileWithWebSpeech).toHaveBeenCalledWith(
+        file,
+        expect.objectContaining({ onFinalSegment: expect.any(Function) }),
+      );
+
+      // Real events only: one onSegment + one onProgress PER final result —
+      // no synthetic chunk stagger (SD3)
+      expect(onSegment).toHaveBeenCalledTimes(2);
+      expect(onSegment).toHaveBeenNthCalledWith(1, seg1);
+      expect(onSegment).toHaveBeenNthCalledWith(2, seg2);
+      expect(onProgress).toHaveBeenCalledTimes(2);
+
+      // Engine utterances are adopted as-is (adjacent utterances NOT merged
+      // away) and the run discloses placeholder: false — real ASR ran
+      expect(result.placeholder).toBe(false);
+      expect(result.success).toBe(true);
+      expect(result.segments).toEqual([seg1, seg2]);
+    });
+
+    it('Node run delegates to whisperTranscriber.transcribe, adopts non-placeholder segments, and emits exactly one completion onProgress (TC-408-01 b)', async () => {
+      await loadModule();
+      // Node env for this leg only: the outer beforeEach installs the
+      // browser globals; removing window makes typeof window === 'undefined'.
+      delete (globalThis as Record<string, unknown>).window;
+
+      const whisperSegments: TranscriptionSegment[] = [
+        { id: 0, start: 0, end: 4000, text: 'measured one' },
+        { id: 1, start: 4000, end: 9000, text: 'measured two' },
+      ];
+      mockWhisperTranscribe.mockResolvedValue({
+        segments: whisperSegments,
+        text: 'measured one measured two',
+        language: 'en',
+        duration: 9000,
+        success: true,
+        placeholder: false,
+      });
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
+      const onProgress = jest.fn();
+      const onSegment = jest.fn();
+
+      const result = await transcriber.transcribeStream('/srv/audio.wav', onProgress, onSegment);
+
+      expect(mockWhisperTranscribe).toHaveBeenCalledTimes(1);
+      expect(mockWhisperTranscribe).toHaveBeenCalledWith('/srv/audio.wav');
+
+      // Whisper's measured segments adopted as-is (confidence undefined —
+      // the whisper.cpp no-confidence contract)
+      expect(result.placeholder).toBe(false);
+      expect(result.success).toBe(true);
+      expect(result.segments).toEqual(whisperSegments);
+
+      // Single-shot inference → completion progress EXACTLY once, and no
+      // per-segment onSegment (there were no incremental events)
+      expect(onProgress).toHaveBeenCalledTimes(1);
+      expect(onProgress.mock.calls[0][0].segmentCount).toBe(2);
+      expect(onSegment).not.toHaveBeenCalled();
+    });
+
+    it('Node run falls through to the disclosure placeholder when the whisper gate is closed (TC-408-01 c・TC-408-03)', async () => {
+      await loadModule();
+      delete (globalThis as Record<string, unknown>).window;
+
+      // Gate closed: whisper discloses placeholder: true with its OWN fixed
+      // sentences — streaming must NOT adopt them (no double carry-in) and
+      // must emit its own disclosed placeholder instead.
+      mockWhisperTranscribe.mockResolvedValue({
+        segments: [
+          { id: 0, start: 0, end: 10000, text: 'whisper-side fixed sentence', confidence: 0.95 },
+        ],
+        text: 'whisper-side fixed sentence',
+        language: 'en',
+        duration: 30000,
+        success: true,
+        placeholder: true,
+      });
+
+      // 経路3 chunk-count disclosure needs an audio duration (the Audio
+      // global survives the window deletion above)
+      mockAudioInstance.duration = 6;
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
+        chunkSizeMs: 3000,
+        overlapMs: 0,
+        minConfidence: 0,
+      });
+
+      const promise = transcriber.transcribeStream('/srv/audio.wav');
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      expect(mockWhisperTranscribe).toHaveBeenCalledTimes(1);
+      // TC-408-03 result flag: no ASR ran → placeholder: true, never a bare
+      // success: true dressed up as a measurement
+      expect(result.placeholder).toBe(true);
+      expect(result.success).toBe(true);
+      // Streaming-side fixed sentences (NOT whisper's), all carrying the
+      // disclosed PLACEHOLDER_CHUNK_CONFIDENCE
+      assertPlaceholderDisclosure(result);
+      expect(result.segments!.every((s) => s.text !== 'whisper-side fixed sentence')).toBe(true);
+    });
+
+    it('Node run falls through to the disclosure placeholder when whisper throws (dataflow error flow)', async () => {
+      await loadModule();
+      delete (globalThis as Record<string, unknown>).window;
+
+      // An inference exception (undecodable input / missing file) is a
+      // gate-closed outcome, not a rejected transcription — the same
+      // fail-closed shape as the whisper-side placeholder disclosure above.
+      mockWhisperTranscribe.mockRejectedValue(new Error('undecodable audio'));
+
+      mockAudioInstance.duration = 4;
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
+        chunkSizeMs: 4000,
+        overlapMs: 0,
+        minConfidence: 0,
+      });
+
+      const promise = transcriber.transcribeStream('/srv/bad.wav');
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      expect(mockWhisperTranscribe).toHaveBeenCalledTimes(1);
+      expect(result.placeholder).toBe(true);
+      expect(result.success).toBe(true);
+      // Same disclosure-content pin as the TC-408-03 leg above (helper), so
+      // THIS describe verifies the fallback content on its own — never a
+      // bare "some segments" claim that could hide a non-placeholder fake run.
+      assertPlaceholderDisclosure(result);
+    });
+
+    it('browser run without Web Speech constructors routes to the disclosure placeholder (TC-408-01 c)', async () => {
+      await loadModule();
+      // window stays (browser) but the recognition constructors are absent
+      delete (globalThis as Record<string, unknown>).SpeechRecognition;
+      delete (globalThis as Record<string, unknown>).webkitSpeechRecognition;
+
+      mockAudioInstance.duration = 4;
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
+        chunkSizeMs: 4000,
+        overlapMs: 0,
+        minConfidence: 0,
+      });
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      expect(result.placeholder).toBe(true);
+      // Same disclosure-content pin as every other placeholder leg here
+      assertPlaceholderDisclosure(result);
+      expect(mockTranscribeFileWithWebSpeech).not.toHaveBeenCalled();
+    });
+
+    it('engine rejection (API vanished at call time) falls back to the disclosure placeholder', async () => {
+      await loadModule();
+      mockTranscribeFileWithWebSpeech.mockRejectedValue(new Error('Speech recognition not available'));
+      mockAudioInstance.duration = 4;
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
+        chunkSizeMs: 4000,
+        overlapMs: 0,
+        minConfidence: 0,
+      });
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // Failure to RUN an engine is a disclosure-placeholder outcome, not a
+      // rejected transcription (dataflow.md error flow)
+      expect(result.placeholder).toBe(true);
+      expect(result.success).toBe(true);
+      // Same disclosure-content pin as every other placeholder leg here
+      assertPlaceholderDisclosure(result);
+    });
+
+    // Engine-contract legs: the TASK-0318 engine never throws its error
+    // state — it reports through hooks.onError and resolves (see
+    // WebSpeechFileHooks, web-speech-file-transcription.ts:31-40). These
+    // legs pin how transcribeStream turns each error shape into an outcome.
+    // The hooks type is the engine's own WebSpeechFileHooks import (top of
+    // file) — single-sourced hook names. If the engine renames a hook at
+    // runtime, the mock's `hooks?.onError?.(...)` no-ops, the 0-finals leg
+    // below stops seeing the error, and it goes RED (verified by mutation).
+    // Note the typed mock now accepts every engine hook (onend etc.), but a
+    // clean-onend `[]` and an onError-then-`[]` resolve identically at the
+    // boundary — that indistinguishability is exactly why the engine carries
+    // onError at all, and why the 0-finals leg fires it explicitly instead
+    // of relying on an empty return.
+
+    it('engine onError with zero finals falls back to the disclosure placeholder', async () => {
+      await loadModule();
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          hooks?.onError?.('no-speech');
+          return [];
+        },
+      );
+
+      mockAudioInstance.duration = 4;
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
+        chunkSizeMs: 4000,
+        overlapMs: 0,
+        minConfidence: 0,
+      });
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // 0-final error run: no ASR utterance exists, so the honest outcome is
+      // the disclosed placeholder (dataflow.md error flow)
+      expect(mockTranscribeFileWithWebSpeech).toHaveBeenCalledTimes(1);
+      expect(result.placeholder).toBe(true);
+      expect(result.success).toBe(true);
+      // Disclosure-content pin (TC-408-03 leg form, helper): the placeholder
+      // legs in this describe stand alone — fixed sentence + disclosed
+      // confidence, not just "segments exist"
+      assertPlaceholderDisclosure(result);
+    });
+
+    it('engine onError after partial finals keeps the measured run (placeholder stays false)', async () => {
+      await loadModule();
+      const seg1: TranscriptionSegment = { id: 0, start: 0, end: 2100, text: 'before the drop', confidence: 0.9 };
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          hooks?.onFinalSegment?.(seg1);
+          hooks?.onError?.('network');
+          return [seg1];
+        },
+      );
+
+      mockAudioInstance.duration = 4;
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // Real utterances WERE measured before the error — the run stays a
+      // real run; error-with-finals must not masquerade as gate-closed
+      expect(result.placeholder).toBe(false);
+      expect(result.success).toBe(true);
+      expect(result.segments).toEqual([seg1]);
+    });
+
+    it('a duration-probe failure does not block the engine run (probe failure = warn + 0)', async () => {
+      await loadModule();
+      const seg1: TranscriptionSegment = { id: 0, start: 0, end: 1500, text: 'only utterance', confidence: 0.9 };
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          hooks?.onFinalSegment?.(seg1);
+          return [seg1];
+        },
+      );
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+      const onProgress = jest.fn();
+
+      const promise = transcriber.transcribeStream(file, onProgress);
+      fireAudioError(mockAudioInstance);
+      const result = await promise;
+
+      // The probe feeds progress denominators only; its failure never blocks
+      // routing (streaming-transcriber.ts:169-171) — the engine still runs
+      // and the run is real, with the unknown duration disclosed as 0
+      expect(mockTranscribeFileWithWebSpeech).toHaveBeenCalledTimes(1);
+      expect(result.placeholder).toBe(false);
+      expect(result.duration).toBe(0);
+      expect(onProgress).toHaveBeenCalledTimes(1);
+      expect(onProgress.mock.calls[0][0].totalDuration).toBe(0);
+    });
+
+    it('a throwing onSegment callback does not break the engine run (per-final guard)', async () => {
+      await loadModule();
+      const seg1: TranscriptionSegment = { id: 0, start: 0, end: 2100, text: 'first utterance', confidence: 0.9 };
+      const seg2: TranscriptionSegment = { id: 1, start: 2100, end: 4200, text: 'second utterance', confidence: 0.85 };
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          hooks?.onFinalSegment?.(seg1);
+          hooks?.onFinalSegment?.(seg2);
+          return [seg1, seg2];
+        },
+      );
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+      const onProgress = jest.fn();
+      const onSegment = jest.fn().mockImplementationOnce(() => {
+        throw new Error('UI render boom');
+      });
+
+      const promise = transcriber.transcribeStream(file, onProgress, onSegment);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // One failing consumer callback is logged and swallowed: the second
+      // final still forwards and the result keeps every engine utterance
+      expect(onSegment).toHaveBeenCalledTimes(2);
+      expect(onProgress).toHaveBeenCalledTimes(2);
+      expect(result.placeholder).toBe(false);
+      expect(result.segments).toEqual([seg1, seg2]);
+    });
+
+    it('probes audio duration at most once per run (経路1→経路3 fallback reuses the memoized probe)', async () => {
+      await loadModule();
+      mockTranscribeFileWithWebSpeech.mockRejectedValue(new Error('engine gone at call time'));
+      mockAudioInstance.duration = 4;
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
+        chunkSizeMs: 4000,
+        overlapMs: 0,
+        minConfidence: 0,
+      });
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+
+      // Plain jest.fn() history survives restoreAllMocks (see the
+      // beforeEach note) — start this leg's probe count at zero explicitly.
+      MockAudio.mockClear();
+
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      expect(result.placeholder).toBe(true);
+      // 経路1 already probed; the 経路3 fallback must REUSE that probe
+      // instead of constructing a second Audio element ("at most once per
+      // run", streaming-transcriber.ts:167-171)
+      expect(MockAudio).toHaveBeenCalledTimes(1);
+    });
+
+    it('Node: constructor and validateStreamingSupport work without window (SD6)', async () => {
+      await loadModule();
+      delete (globalThis as Record<string, unknown>).window;
+      delete (globalThis as Record<string, unknown>).SpeechRecognition;
+      delete (globalThis as Record<string, unknown>).webkitSpeechRecognition;
+
+      expect(
+        () => new StreamingTranscriberModule.StreamingTranscriber({ chunkSizeMs: 2000, overlapMs: 0 }),
+      ).not.toThrow();
+
+      const support = StreamingTranscriberModule.validateStreamingSupport();
+      expect(support.webSpeechAPI).toBe(false);
+      expect(typeof support.recommendation).toBe('string');
+    });
+  });
+
+  // TASK-0320 / TC-408-04 (AC-D6-4): "unmeasured" (confidence === undefined,
+  // whisper.cpp rows) and a LOW MEASUREMENT (numeric below threshold) are
+  // distinct. The minConfidence filter must pass unmeasured segments and
+  // compare only numeric values, and StreamingQualityMonitor.evaluateChunk
+  // must run on measured chunks only — 経路2 (whisper, all-unmeasured) and
+  // 経路3 (disclosed placeholder) never feed it, so their summaries report
+  // zero evaluated chunks instead of a fabricated 0-reject count.
+  describe('transcribeStream confidence semantics (TASK-0320 / TC-408-04)', () => {
+    // The real (unmocked) session monitor is the observation point here —
+    // only the routing targets (engine / whisper) are mocked at module level.
+    const spyEvaluateChunk = (transcriber: InstanceType<typeof StreamingTranscriberModule.StreamingTranscriber>) => {
+      const monitor = transcriber.getQualityMonitor();
+      if (!monitor) throw new Error('quality monitor not initialized');
+      return jest.spyOn(monitor, 'evaluateChunk');
+    };
+
+    const assertZeroEvaluatedSummary = (transcriber: InstanceType<typeof StreamingTranscriberModule.StreamingTranscriber>) => {
+      const summary = transcriber.getQualitySummary();
+      if (!summary) throw new Error('quality summary missing');
+      // 「評価対象 chunk なし」shape: no fabricated 0-rejects, no accepted
+      expect(summary.totalChunks).toBe(0);
+      expect(summary.acceptedChunks).toBe(0);
+      expect(summary.rejectedChunks).toBe(0);
+    };
+
+    it('経路2: unmeasured (undefined) segments pass the minConfidence filter while a low measurement is rejected', async () => {
+      await loadModule();
+      delete (globalThis as Record<string, unknown>).window;
+
+      // Mixed delegation output: whisper.cpp's no-confidence contract makes
+      // undefined the common case; a numeric below threshold is a real LOW
+      // READING that the filter must still reject.
+      const unmeasured = { id: 0, start: 0, end: 4000, text: 'whisper row (no confidence)' };
+      const low = { id: 1, start: 4000, end: 6000, text: 'low measurement', confidence: 0.3 };
+      const good = { id: 2, start: 6000, end: 9000, text: 'good measurement', confidence: 0.9 };
+      mockWhisperTranscribe.mockResolvedValue({
+        segments: [unmeasured, low, good],
+        text: 'mixed',
+        language: 'en',
+        duration: 9000,
+        success: true,
+        placeholder: false,
+      });
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({ minConfidence: 0.7 });
+      const result = await transcriber.transcribeStream('/srv/audio.wav');
+
+      expect(result.placeholder).toBe(false);
+      // Unmeasured ≠ low: undefined passes, 0.3 is rejected, 0.9 passes
+      expect(result.segments).toEqual([unmeasured, good]);
+    });
+
+    it('経路2: evaluateChunk is never called and the summary reports zero evaluated chunks', async () => {
+      await loadModule();
+      delete (globalThis as Record<string, unknown>).window;
+
+      mockWhisperTranscribe.mockResolvedValue({
+        segments: [
+          { id: 0, start: 0, end: 4000, text: 'measured one' },
+          { id: 1, start: 4000, end: 9000, text: 'measured two' },
+        ],
+        text: 'measured one measured two',
+        language: 'en',
+        duration: 9000,
+        success: true,
+        placeholder: false,
+      });
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
+      const evaluateSpy = spyEvaluateChunk(transcriber);
+      const result = await transcriber.transcribeStream('/srv/audio.wav');
+
+      expect(evaluateSpy).not.toHaveBeenCalled();
+      assertZeroEvaluatedSummary(transcriber);
+      // The result still carries the zero-count summary shape
+      expect(result.qualitySummary?.totalChunks).toBe(0);
+      expect(result.qualitySummary?.rejectedChunks).toBe(0);
+    });
+
+    it('経路1: evaluateChunk runs once per numeric-confidence final utterance (utterance = chunk)', async () => {
+      await loadModule();
+      mockAudioInstance.duration = 10;
+
+      const seg1: TranscriptionSegment = { id: 0, start: 0, end: 2100, text: 'first utterance', confidence: 0.9 };
+      const seg2: TranscriptionSegment = { id: 1, start: 2100, end: 4200, text: 'second utterance', confidence: 0.85 };
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          hooks?.onFinalSegment?.(seg1);
+          hooks?.onFinalSegment?.(seg2);
+          return [seg1, seg2];
+        },
+      );
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
+      const evaluateSpy = spyEvaluateChunk(transcriber);
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // Measured utterances only, progressive (during the run), in order —
+      // index = utterance ordinal, value = the utterance's own confidence
+      expect(evaluateSpy).toHaveBeenCalledTimes(2);
+      expect(evaluateSpy).toHaveBeenNthCalledWith(1, 0, 0.9);
+      expect(evaluateSpy).toHaveBeenNthCalledWith(2, 1, 0.85);
+
+      const summary = transcriber.getQualitySummary();
+      expect(summary?.totalChunks).toBe(2);
+      expect(result.qualitySummary?.totalChunks).toBe(2);
+    });
+
+    it('経路1: a low numeric measurement is filtered from the result but still recorded by the monitor', async () => {
+      await loadModule();
+      mockAudioInstance.duration = 10;
+
+      const good: TranscriptionSegment = { id: 0, start: 0, end: 2100, text: 'clear utterance', confidence: 0.95 };
+      const low: TranscriptionSegment = { id: 1, start: 2100, end: 4200, text: 'mumbled utterance', confidence: 0.3 };
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          hooks?.onFinalSegment?.(good);
+          hooks?.onFinalSegment?.(low);
+          return [good, low];
+        },
+      );
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({ minConfidence: 0.7 });
+      const evaluateSpy = spyEvaluateChunk(transcriber);
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // Filter shapes the OUTPUT (numeric-only comparison); the monitor still
+      // records both real readings — a rejected measurement is a measurement
+      expect(result.segments).toEqual([good]);
+      expect(evaluateSpy).toHaveBeenCalledTimes(2);
+      expect(transcriber.getQualitySummary()?.rejectedChunks).toBe(1);
+    });
+
+    it('経路1: a throwing evaluateChunk never destroys the measured run (monitor failure ≠ lost transcription)', async () => {
+      await loadModule();
+      mockAudioInstance.duration = 10;
+
+      const seg1: TranscriptionSegment = { id: 0, start: 0, end: 2100, text: 'first utterance', confidence: 0.9 };
+      const seg2: TranscriptionSegment = { id: 1, start: 2100, end: 4200, text: 'second utterance', confidence: 0.85 };
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          hooks?.onFinalSegment?.(seg1);
+          hooks?.onFinalSegment?.(seg2);
+          return [seg1, seg2];
+        },
+      );
+
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber();
+      const monitor = transcriber.getQualityMonitor();
+      if (!monitor) throw new Error('quality monitor not initialized');
+      const throwing = jest.spyOn(monitor, 'evaluateChunk').mockImplementation(() => {
+        throw new Error('Simulated quality monitor failure');
+      });
+
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // Segments survive the monitor failure; the run completes
+      expect(throwing).toHaveBeenCalled();
+      expect(result.success).toBe(true);
+      expect(result.placeholder).toBe(false);
+      expect(result.segments).toEqual([seg1, seg2]);
+    });
+
+    it('経路3: evaluateChunk is never called and the summary reports zero evaluated chunks', async () => {
+      await loadModule();
+      // window stays (browser) but the recognition constructors are absent → 経路3
+      delete (globalThis as Record<string, unknown>).SpeechRecognition;
+      delete (globalThis as Record<string, unknown>).webkitSpeechRecognition;
+
+      mockAudioInstance.duration = 4;
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
+        chunkSizeMs: 4000,
+        overlapMs: 0,
+        minConfidence: 0,
+      });
+      const evaluateSpy = spyEvaluateChunk(transcriber);
+
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      // A placeholder run is not a measurement: nothing may be evaluated and
+      // the summary must show the zero-count shape (no fabricated 0-rejects)
+      expect(result.placeholder).toBe(true);
+      expect(evaluateSpy).not.toHaveBeenCalled();
+      assertZeroEvaluatedSummary(transcriber);
+      expect(result.qualitySummary?.totalChunks).toBe(0);
+      expect(result.qualitySummary?.rejectedChunks).toBe(0);
+    });
+
+    it('経路3: the disclosed placeholder confidence (0.75) stays a NUMBER under the filter — compared, not exempt (REQ-391 f)', async () => {
+      await loadModule();
+      delete (globalThis as Record<string, unknown>).SpeechRecognition;
+      delete (globalThis as Record<string, unknown>).webkitSpeechRecognition;
+
+      mockAudioInstance.duration = 4;
+      // 0.9 threshold: every disclosed 0.75 placeholder segment is a numeric
+      // below it and is filtered — placeholder segments get no exemption
+      const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
+        chunkSizeMs: 4000,
+        overlapMs: 0,
+        minConfidence: 0.9,
+      });
+
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+      const promise = transcriber.transcribeStream(file);
+      fireAudioMetadata(mockAudioInstance);
+      const result = await promise;
+
+      expect(result.placeholder).toBe(true);
+      expect(result.segments).toEqual([]);
     });
   });
 
@@ -1757,8 +2440,11 @@ describe('StreamingTranscriber', () => {
       const result = await promise;
 
       expect(result.success).toBe(true);
-      // With 3s chunks and 0.5s overlap on 8s audio, should produce multiple chunks
-      expect(onProgress.mock.calls.length).toBeGreaterThanOrEqual(2);
+      // With 3s chunks and 0.5s overlap on 8s audio the chunk plan has
+      // multiple chunks (their overlapping placeholder segments merge into
+      // one) — but progress is ONE completion event (TASK-0319)
+      expect(result.segments!.length).toBeGreaterThanOrEqual(1);
+      expect(onProgress).toHaveBeenCalledTimes(1);
     });
 
     it('createAudioChunks produces correct chunks for various durations', async () => {
@@ -1858,7 +2544,7 @@ describe('StreamingTranscriber', () => {
       (globalThis as Record<string, unknown>).SpeechRecognition = MockSpeechRecognition;
     });
 
-    it('transcribeStream handles error with non-Error thrown', async () => {
+    it('transcribeStream contains a non-Error duration-probe rejection (TASK-0319)', async () => {
       await loadModule();
       mockAudioInstance.duration = 4;
 
@@ -1867,16 +2553,19 @@ describe('StreamingTranscriber', () => {
         overlapMs: 0,
       });
 
-      // Make getAudioDuration throw a non-Error value
+      // Make getAudioDuration reject with a non-Error value — the probe
+      // catch contains any thrown shape; the run discloses placeholder.
       const anyTranscriber = transcriber as unknown as Record<string, unknown>;
       anyTranscriber.getAudioDuration = jest.fn().mockRejectedValue('string error');
 
-      await expect(transcriber.transcribeStream('/audio.mp3')).rejects.toThrow(
-        'Streaming transcription failed: string error'
-      );
+      const result = await transcriber.transcribeStream('/audio.mp3');
+
+      expect(result.success).toBe(true);
+      expect(result.placeholder).toBe(true);
+      expect(result.segments).toEqual([]);
     });
 
-    it('transcribeStream handles error with Error instance thrown', async () => {
+    it('transcribeStream contains an Error-instance duration-probe rejection (TASK-0319)', async () => {
       await loadModule();
 
       const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
@@ -1887,9 +2576,11 @@ describe('StreamingTranscriber', () => {
       const anyTranscriber = transcriber as unknown as Record<string, unknown>;
       anyTranscriber.getAudioDuration = jest.fn().mockRejectedValue(new Error('custom error msg'));
 
-      await expect(transcriber.transcribeStream('/audio.mp3')).rejects.toThrow(
-        'Streaming transcription failed: custom error msg'
-      );
+      const result = await transcriber.transcribeStream('/audio.mp3');
+
+      expect(result.success).toBe(true);
+      expect(result.placeholder).toBe(true);
+      expect(result.segments).toEqual([]);
     });
 
     it('startLiveTranscription with both onSegment and onProgress callbacks', async () => {
@@ -2022,13 +2713,11 @@ describe('StreamingTranscriber', () => {
         minConfidence: 0,
       });
 
-      // First progress call throws, subsequent calls succeed
+      // The (single) completion progress call throws
       let progressCallCount = 0;
       const onProgress = jest.fn().mockImplementation(() => {
         progressCallCount++;
-        if (progressCallCount === 1) {
-          throw new Error('onProgress boom');
-        }
+        throw new Error('onProgress boom');
       });
 
       const promise = transcriber.transcribeStream('/audio.mp3', onProgress);
@@ -2037,11 +2726,11 @@ describe('StreamingTranscriber', () => {
 
       const result = await promise;
 
-      // Session completed despite onProgress throwing on the first chunk
+      // Session completed despite the completion onProgress throwing — the
+      // per-callback guard contained it (TASK-0319: one completion event,
+      // so one throw)
       expect(result.success).toBe(true);
-      // Subsequent chunks fired onProgress (the throw was caught by the try/catch)
-      expect(progressCallCount).toBeGreaterThanOrEqual(2);
-      // Segments from non-failing chunks are present
+      expect(progressCallCount).toBe(1);
       expect(result.segments!.length).toBeGreaterThan(0);
     });
 
@@ -2113,20 +2802,31 @@ describe('StreamingTranscriber', () => {
       expect(result.segments!.length).toBeGreaterThan(0);
     });
 
-    // --- Quality monitor error resilience within the chunk loop ---
+    // --- Quality monitor error resilience (TASK-0320: evaluation now runs
+    // per measured utterance on the 経路1 engine route — 経路3 no longer
+    // evaluates anything, so these legs drive the engine route) ---
 
-    it('qualityMonitor.evaluateChunk() throwing on one chunk does not crash the session', async () => {
+    it('qualityMonitor.evaluateChunk() throwing on one utterance does not crash the session', async () => {
       await loadModule();
       mockAudioInstance.duration = 10;
 
+      const finals: TranscriptionSegment[] = [0, 1, 2, 3].map(i => ({
+        id: i, start: i * 2000, end: (i + 1) * 2000,
+        text: `utterance ${i + 1}`, confidence: 0.8,
+      }));
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          for (const segment of finals) hooks?.onFinalSegment?.(segment);
+          return finals;
+        },
+      );
+
       const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
-        chunkSizeMs: 3000,
-        overlapMs: 0,
         minConfidence: 0,
       });
 
       // Make evaluateChunk throw on the second call — this exercises the
-      // try/catch around the chunk processing interval (lines 153–196)
+      // per-utterance try/catch in the onFinalSegment forwarding
       const qualityMonitor = transcriber.getQualityMonitor();
       expect(qualityMonitor).not.toBeNull();
       const origEval = qualityMonitor!.evaluateChunk.bind(qualityMonitor);
@@ -2139,18 +2839,19 @@ describe('StreamingTranscriber', () => {
         },
       );
 
-      const promise = transcriber.transcribeStream('/audio.mp3');
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+      const promise = transcriber.transcribeStream(file);
 
       fireAudioMetadata(mockAudioInstance);
 
       const result = await promise;
 
-      // Session completed despite evaluateChunk throwing on chunk 2
+      // Session completed despite evaluateChunk throwing on utterance 2
       expect(result.success).toBe(true);
-      // evaluateChunk was called for every chunk — the throw was caught and
-      // the loop continued to the next iteration
+      // evaluateChunk was called for every utterance — the throw was caught
+      // and the remaining utterances were still evaluated
       expect(evalCallCount).toBeGreaterThanOrEqual(3);
-      // Segments from all processed chunks are present
+      // Segments from all finals are present
       expect(result.segments!.length).toBeGreaterThan(0);
       // Quality summary is still available
       expect(result.qualitySummary).toBeDefined();
@@ -2187,43 +2888,53 @@ describe('StreamingTranscriber', () => {
       expect(result.qualitySummary).toBeDefined();
     });
 
-    it('quality summary reflects only successfully-evaluated chunks after partial evaluateChunk failures', async () => {
+    it('quality summary reflects only successfully-evaluated utterances after partial evaluateChunk failures', async () => {
       await loadModule();
       mockAudioInstance.duration = 10;
 
+      const finals: TranscriptionSegment[] = [0, 1, 2, 3].map(i => ({
+        id: i, start: i * 2000, end: (i + 1) * 2000,
+        text: `utterance ${i + 1}`, confidence: 0.8,
+      }));
+      mockTranscribeFileWithWebSpeech.mockImplementation(
+        async (_file: File, hooks?: WebSpeechFileHooks) => {
+          for (const segment of finals) hooks?.onFinalSegment?.(segment);
+          return finals;
+        },
+      );
+
       const transcriber = new StreamingTranscriberModule.StreamingTranscriber({
-        chunkSizeMs: 3000,
-        overlapMs: 0,
         minConfidence: 0,
       });
 
-      // evaluateChunk throws on chunk index 1 only
+      // evaluateChunk throws on utterance index 1 only
       const qualityMonitor = transcriber.getQualityMonitor();
       const origEval = qualityMonitor!.evaluateChunk.bind(qualityMonitor);
       let evalCallCount = 0;
       qualityMonitor!.evaluateChunk = jest.fn().mockImplementation(
         (idx: number, conf: number) => {
           evalCallCount++;
-          if (evalCallCount === 2) throw new Error('evaluateChunk boom on chunk 1');
+          if (evalCallCount === 2) throw new Error('evaluateChunk boom on utterance 1');
           return origEval(idx, conf);
         },
       );
 
-      const promise = transcriber.transcribeStream('/audio.mp3');
+      const file = new File(['audio'], 'audio.wav', { type: 'audio/wav' });
+      const promise = transcriber.transcribeStream(file);
 
       fireAudioMetadata(mockAudioInstance);
 
       const result = await promise;
 
       expect(result.success).toBe(true);
-      // 10s audio / 3s chunks = ~4 chunks; evaluateChunk called 4 times
-      // (the throw was caught, loop continued)
+      // 4 finals → evaluateChunk called 4 times (the throw was caught, the
+      // remaining utterances were still evaluated)
       expect(evalCallCount).toBeGreaterThanOrEqual(3);
-      // Quality summary recorded 3 chunks (4 minus the 1 that threw before
-      // storing the record)
+      // Quality summary recorded 3 utterances (4 minus the 1 that threw
+      // before storing the record)
       const summary = result.qualitySummary!;
       expect(summary.totalChunks).toBe(evalCallCount - 1);
-      // The remaining chunks' quality data is valid
+      // The remaining utterances' quality data is valid
       expect(summary.averageConfidence).toBeGreaterThan(0);
     });
 
@@ -2292,8 +3003,9 @@ describe('StreamingTranscriber', () => {
       // (at least 3 chunks for ~9–10s audio at 3s chunkSize)
       expect(chunkCallCount).toBeGreaterThanOrEqual(3);
 
-      // 4. Progress fired for chunks before AND after the failed one
-      expect(onProgress.mock.calls.length).toBeGreaterThanOrEqual(2);
+      // 4. The single completion progress event still fired (TASK-0319:
+      // progress is no longer per-chunk, so the count is exactly 1)
+      expect(onProgress.mock.calls.length).toBe(1);
 
       // 5. Session succeeded with segments from non-failed chunks
       expect(result.success).toBe(true);
@@ -2494,7 +3206,7 @@ describe('StreamingTranscriber', () => {
       expect(onSegment).toHaveBeenCalledTimes(2);
     });
 
-    it('calculateAverageConfidence throwing inside chunk loop is caught by inner try/catch', async () => {
+    it('calculateAverageConfidence throwing during completion progress is contained (TASK-0319)', async () => {
       await loadModule();
       mockAudioInstance.duration = 6;
 
@@ -2504,19 +3216,16 @@ describe('StreamingTranscriber', () => {
         minConfidence: 0,
       });
 
-      // Override calculateAverageConfidence to throw on the first call
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      // Override calculateAverageConfidence to throw — the completion
+      // progress event builds its averageConfidence through it
       const anyTranscriber = transcriber as unknown as Record<string, unknown>;
-      const origCalc = anyTranscriber.calculateAverageConfidence as (
-        segments: TranscriptionSegment[]
-      ) => number;
       let calcCallCount = 0;
-      anyTranscriber.calculateAverageConfidence = jest.fn().mockImplementation(
-        (segments: TranscriptionSegment[]) => {
-          calcCallCount++;
-          if (calcCallCount === 1) throw new Error('calculateAverageConfidence boom');
-          return origCalc.call(transcriber, segments);
-        }
-      );
+      anyTranscriber.calculateAverageConfidence = jest.fn().mockImplementation(() => {
+        calcCallCount++;
+        throw new Error('calculateAverageConfidence boom');
+      });
 
       const onProgress = jest.fn();
 
@@ -2526,13 +3235,12 @@ describe('StreamingTranscriber', () => {
 
       const result = await promise;
 
-      // The error was caught by the inner try/catch — session completed
+      // The throw was contained by the completion-progress guard — session
+      // completed (TASK-0319: one completion event, so one calc call)
       expect(result.success).toBe(true);
-      // calculateAverageConfidence was called more than once (loop continued)
-      expect(calcCallCount).toBeGreaterThanOrEqual(2);
-      // Progress fired for subsequent chunks
-      expect(onProgress).toHaveBeenCalled();
-      // Segments from non-failing chunks are present
+      expect(calcCallCount).toBe(1);
+      // The throwing calc meant the progress event never fired
+      expect(onProgress).not.toHaveBeenCalled();
       expect(result.segments!.length).toBeGreaterThan(0);
     });
 

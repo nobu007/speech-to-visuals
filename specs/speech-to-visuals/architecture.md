@@ -1020,6 +1020,24 @@ make-run steering feedback「371 → next-target delta is auditable without re-r
 - [spine-edge-bidirectional-census アーキテクチャ設計](../spine-edge-bidirectional-census/architecture.md)
 - [stv-core-design-sync タスク概要](../stv-core-design-sync/tasks/overview.md)
 - [stv-core design sync（設計正本の出典パス現勢性）要件定義書（軽量版）](../stv-core-design-sync/requirements.md)
+- [real-audio-e2e-regression アーキテクチャ設計](../real-audio-e2e-regression/architecture.md)
+- [real-audio-e2e-regression データフロー図](../real-audio-e2e-regression/dataflow.md)
+- [real-audio-e2e-regression タスク概要](../real-audio-e2e-regression/tasks/overview.md)
+- [streaming-real-asr-inference アーキテクチャ設計](../streaming-real-asr-inference/architecture.md)
+- [streaming-real-asr-inference データフロー設計](../streaming-real-asr-inference/dataflow.md)
+- [streaming-real-asr-inference タスク概要](../streaming-real-asr-inference/tasks/overview.md)
+- [unreachable-ui-wire-or-retire アーキテクチャ設計](../unreachable-ui-wire-or-retire/architecture.md)
+- [unreachable-ui-wire-or-retire データフロー設計](../unreachable-ui-wire-or-retire/dataflow.md)
+- [unreachable-ui-wire-or-retire タスク概要](../unreachable-ui-wire-or-retire/tasks/overview.md)
+- [asr-fallback-recovery-order アーキテクチャ設計](../asr-fallback-recovery-order/architecture.md)
+- [asr-fallback-recovery-order データフロー図](../asr-fallback-recovery-order/dataflow.md)
+- [asr-fallback-recovery-order タスク概要](../asr-fallback-recovery-order/tasks/overview.md)
+- [rtpm-transcription-accuracy-producer アーキテクチャ設計](../rtpm-transcription-accuracy-producer/architecture.md)
+- [rtpm-transcription-accuracy-producer データフロー設計](../rtpm-transcription-accuracy-producer/dataflow.md)
+- [rtpm-transcription-accuracy-producer タスク概要](../rtpm-transcription-accuracy-producer/tasks/overview.md)
+
+- [real-audio-e2e-regression コンテキストノート](../real-audio-e2e-regression/note.md)
+- [streaming-real-asr-inference コンテキストノート](../streaming-real-asr-inference/note.md)
 
 <!-- spine:children:end -->
 
@@ -1029,5 +1047,22 @@ make-run steering feedback「371 → next-target delta is auditable without re-r
 
 - [speech-to-visuals API エンドポイント仕様](api-endpoints.md)
 - [guard-harness-fold-census コンテキストノート](../guard-harness-fold-census/note.md)
+- [real-audio-e2e-regression アーキテクチャ設計](../real-audio-e2e-regression/architecture.md)
+- [real-audio-e2e-regression データフロー図](../real-audio-e2e-regression/dataflow.md)
+- [real-audio-e2e-regression タスク概要](../real-audio-e2e-regression/tasks/overview.md)
+- [streaming-real-asr-inference アーキテクチャ設計](../streaming-real-asr-inference/architecture.md)
+- [streaming-real-asr-inference データフロー設計](../streaming-real-asr-inference/dataflow.md)
+- [streaming-real-asr-inference タスク概要](../streaming-real-asr-inference/tasks/overview.md)
+- [unreachable-ui-wire-or-retire アーキテクチャ設計](../unreachable-ui-wire-or-retire/architecture.md)
+- [unreachable-ui-wire-or-retire データフロー設計](../unreachable-ui-wire-or-retire/dataflow.md)
+- [unreachable-ui-wire-or-retire タスク概要](../unreachable-ui-wire-or-retire/tasks/overview.md)
+- [asr-fallback-recovery-order アーキテクチャ設計](../asr-fallback-recovery-order/architecture.md)
+- [asr-fallback-recovery-order データフロー設計](../asr-fallback-recovery-order/dataflow.md)
+- [asr-fallback-recovery-order タスク概要](../asr-fallback-recovery-order/tasks/overview.md)
+- [rtpm-transcription-accuracy-producer アーキテクチャ設計](../rtpm-transcription-accuracy-producer/architecture.md)
+- [rtpm-transcription-accuracy-producer データフロー設計](../rtpm-transcription-accuracy-producer/dataflow.md)
+- [rtpm-transcription-accuracy-producer タスク概要](../rtpm-transcription-accuracy-producer/tasks/overview.md)
+- [real-audio-e2e-regression コンテキストノート](../real-audio-e2e-regression/note.md)
+- [streaming-real-asr-inference コンテキストノート](../streaming-real-asr-inference/note.md)
 
 <!-- spine:references:end -->

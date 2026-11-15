@@ -130,6 +130,30 @@ describe('ModuleName', () => {
 - 構造ガード: `tests/guards/source-anchor-cwd-discipline.test.ts` が全テストファイルを走査し、
   cwd 相対アンカーの新規追加を自動 FAIL する（例外は行末 `// cwd-anchor-exempt:` で宣言）。
 
+#### src/**/__tests__ のテストコードは型検査ゼロ（compile-error 検出前提は禁止）
+
+`src/**/__tests__/**`（と `src/**/*.test.ts(x)`）は **tsc の app/test 両 config から exclude されている**
+（`tsconfig.app.json` の `exclude`。`tsconfig.test.json` は override なしでこれを継承）。
+さらに jest の ts-jest 変換は `isolatedModules`（transpile-only）で動くため、
+jest 実行でも型検査は行われない。よって **test file 内の純 type error は CI では一切落ちない**
+（2026-09-05 TASK-0319 補強 run で、型 error 挿入 probe を入れても suite が落ちない事を実測確認）。
+
+- 帰結: 型の drift（例: module の hooks interface rename）を検出したい場合は
+  **behavioral leg で検証する**こと — mock が旧名を呼んで no-op 化した結果、期待した
+  event/error が来なくなり該当 leg が RED する形（streaming-transcriber.test.ts の
+  engine onError 0-finals leg が実例）。
+- 禁止: 「test から production module の型を import すれば compile error で drift を
+  検出できる」という前提でテストを設計すること。type import の価値はあくまで
+  **hook 名・型 shape の単一ソース化**（ローカル再宣言の drift 防止）であり、
+  検出器ではない。
+- `tests/**` 配下は tsc test config の include 対象なので型検査される。型検査が要る
+  helper は `tests/` 側に置くか、`npm run type-check` と `npm run type-check:tests`
+  （両 config）が通る範囲で書く。
+- 構造ガード: `tests/guards/tsconfig-src-tests-exclude-pinned.test.ts` が本規約の前提
+  （両 config の exclude・test config の継承・isolatedModules transpile-only・jest
+  transform の wiring）を tsconfig / jest.config の実値から pin する — 前提を変える
+  場合は同 commit で本規約文も更新すること。
+
 ## 3. 実装前の必須確認
 
 ```bash
@@ -206,6 +230,12 @@ git checkout main && git pull
   protection 側の更新は不要。enforce_admins は off (緊急時の直接 push を塞がない)。
 - CI 失敗時: `gh pr checks` → 最初に赤いジョブのログ (`gh run view <id> --log-failed`)
   から直接修正。ローカルで verify:all を通してから push すれば往復はほぼ消える。
+- 2-phase closure の URL 追記回 (claim の preconditions へ `ci-run:` URL を書く回) は
+  `tests/guards/concept-sync-consistency.test.ts` の census・binding 両 pin を
+  同一 commit で dual bump すること。run_state.json / ontology_metrics.json の
+  last_run_id・claims_retained_lines 同期も同 commit で完了させる
+  (片方だけ bump すると残った leg が RED する — 契約は guard が強制するが、
+  bump 忘れ自体はこの定型で人的ミスとして防止する)。
 
 ## 検証コマンドの使い分け
 
