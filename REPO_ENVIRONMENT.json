@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "languages": [
+    {
+      "name": "node",
+      "package_manager": "npm",
+      "markers": [
+        "package.json"
+      ]
+    }
+  ],
+  "generated": {
+    "by": "repo-env-scan/v1",
+    "at": "2026-12-06",
+    "evidence": [
+      "package.json"
+    ]
+  }
+}
