@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "languages": [
+    {
+      "name": "node",
+      "package_manager": "npm",
+      "markers": [
+        "package.json"
+      ],
+      "version_constraint": ">=18"
+    }
+  ],
+  "generated": {
+    "by": "repo-env-scan/v1",
+    "at": "2026-12-11",
+    "evidence": [
+      "package.json",
+      ".nvmrc",
+      ".github/workflows/ci.yml"
+    ]
+  }
+}
