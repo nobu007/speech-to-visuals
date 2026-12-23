@@ -211,25 +211,25 @@ Read `docs/llm-wiki/index.md` for high-level repository memory. Treat purpose, s
 すべての判断基準はこれ: 無人で回るループのスループット/検証可能性/並列性。
 一時的な破損より速度を取る。守るべきは現状コードではなくループの持続性。
 
-## マージフロー (push → main 反映まで)
+## PR handoff (push → TAS merge scope)
 
 ```bash
 git checkout -b <type>/<slug>
 # ...変更...
-npm run verify:all            # CI と同一構成のローカルゲート (push 前に必ず)
-git add -A && git commit -m "..."
+npm run verify:all            # コード変更時の CI 同一構成ゲート
+git add <変更ファイル> && git commit -m "..."
 git push -u origin <branch>
 gh pr create --base main
-gh pr merge --auto --merge --delete-branch   # checks green の瞬間に自動 merge。polling 不要
-git checkout main && git pull
+# TAS の既存 merge scope へ引き継ぐ。通常作業では worker が merge しない。
 ```
 
-- branch protection: `all-checks-pass` のみ required status check に指定済み
-  (2026-08)。`gh pr merge --auto` が使える — checks green の瞬間に自動 merge され、
-  polling も手動 merge も不要。ジョブをリネーム/追加しても gate が集約するので
-  protection 側の更新は不要。enforce_admins は off (緊急時の直接 push を塞がない)。
+- 通常の作業側完了は非 draft PR が既存 TAS merge scope に入った状態。明示的な
+  即時 merge 要件がある場合だけ、既存 TAS merge route に従う。
+- 文書限定変更では [docs/DOT.md](docs/DOT.md) の focused check を使い、製品 suite を
+  再実行しない。コード変更はタスクで必要な既存 gate を実行する。
+- CI の状態は PR handoff と分けて報告する。緑を確認していない場合に緑と主張しない。
 - CI 失敗時: `gh pr checks` → 最初に赤いジョブのログ (`gh run view <id> --log-failed`)
-  から直接修正。ローカルで verify:all を通してから push すれば往復はほぼ消える。
+  から原因を直す。対象作業に必要なローカル検証を通してから更新する。
 - 2-phase closure の URL 追記回 (claim の preconditions へ `ci-run:` URL を書く回) は
   `tests/guards/concept-sync-consistency.test.ts` の census・binding 両 pin を
   同一 commit で dual bump すること。run_state.json / ontology_metrics.json の
@@ -280,5 +280,6 @@ git checkout main && git pull
 
 ## TAS 共通リポ運用標準への接続
 
-- 共通のリポ運用標準（ファイル役割・適用条件・skill 呼出契約）は [tas-repository-standard の標準台帳](https://github.com/jinno0/tas-repository-standard/blob/26bc9b15d701e20893c752c986d85f72d0703a7c/registry/standards.yaml) と [repository-standard-maintenance skill](https://github.com/jinno0/tas-repository-standard/blob/26bc9b15d701e20893c752c986d85f72d0703a7c/skills/repository-standard-maintenance/SKILL.md) が正本。共有規則は本ファイルに複製せず、対象 repo 固有の worker 手順は `docs/DOT.md`、作業の現在地は `docs/GOAL.md` と `docs/MILESTONES.md` に置く。
+- 共通のリポ運用標準（ファイル役割・適用条件・skill 呼出契約）は [tas-repository-standard の標準台帳](https://github.com/jinno0/tas-repository-standard/blob/f8d225641a9b0cf898b7bdaefb4c31d2531a015c/registry/standards.yaml) と [repository-standard-maintenance skill](https://github.com/jinno0/tas-repository-standard/blob/f8d225641a9b0cf898b7bdaefb4c31d2531a015c/skills/repository-standard-maintenance/SKILL.md) が正本。共有規則は複製しない。
+- 現在の作業と受入条件は [docs/GOAL.md](docs/GOAL.md) と [docs/MILESTONES.md](docs/MILESTONES.md)、長期成果は [docs/GOAL_LONG_TERM.md](docs/GOAL_LONG_TERM.md)、短期優先順位は [ORDER.md](ORDER.md)、共通評価方法は [EVAL.md](EVAL.md)、worker 手順は [docs/DOT.md](docs/DOT.md) を使う。明示 dispatch と Contracts の task-outcome-acceptance / tas-fleet-scope は、汎用 LOOP や生成済み Autonomous Intent の古い記述に優先する。コード・文書変更は通常、非 draft PR を既存 TAS merge scope に渡した状態まで進める。local commit や clean tree だけを完了条件にしない。
 - commit 時の宣言的ガードは `COMMIT_GUARD.json`（ルール）と `tools/commit_guard.py`（ランナー）が所有する。ルールは静的チェックのみで、shell コマンドを実行しない。

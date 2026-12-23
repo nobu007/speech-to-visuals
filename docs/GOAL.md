@@ -1,10 +1,11 @@
 # GOAL — speech-to-visuals
 
-Updated: 2026-12-11
+Updated: 2026-12-23
 
-長期の目的と境界は [PURPOSE.md](../PURPOSE.md) と [SYSTEM_CONSTITUTION.md](../SYSTEM_CONSTITUTION.md)、
-作業の進め方は [LOOP.md](../LOOP.md)、AI 作業の入口は [AGENTS.md](../AGENTS.md) を正本とする。
-本ファイルは TAS 通常巡回が次に実行する 1 件だけを示す。
+長期成果と境界は [GOAL_LONG_TERM.md](GOAL_LONG_TERM.md)、短期の優先順位と制約は
+[ORDER.md](../ORDER.md) を参照する。目的と製品範囲は [PURPOSE.md](../PURPOSE.md) と
+[SYSTEM_CONSTITUTION.md](../SYSTEM_CONSTITUTION.md)、手順は [LOOP.md](../LOOP.md) と
+[AGENTS.md](../AGENTS.md) が正本。本ファイルは TAS 通常巡回が次に実行する 1 件だけを示す。
 
 ## Active Goal
 

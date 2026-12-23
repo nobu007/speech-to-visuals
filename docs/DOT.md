@@ -2,36 +2,28 @@
 
 ## 対象と正本
 
-- 対象 repo は `speech-to-visuals`。作業 tree は実行基盤が割り当てた worktree/checkout とし、共有 checkout の他 writer の変更を壊さない。
-- 目的是 [PURPOSE.md](../PURPOSE.md)、境界は [SYSTEM_CONSTITUTION.md](../SYSTEM_CONSTITUTION.md)、AI 作業の規約は [AGENTS.md](../AGENTS.md)、自律 run の手順は [LOOP.md](../LOOP.md) を正本とする。
-- いまの作業と受入条件は [GOAL.md](GOAL.md) の `## Next Action` が指す [MILESTONES.md](MILESTONES.md) の ready Work と、dispatch 指示が正本である。途中で目的を探し直さない。
+- 対象 repo は `speech-to-visuals`。割り当てられた worktree を使い、他 writer の変更・index・未公開 commit を保全する。
+- 長期成果は [GOAL_LONG_TERM.md](GOAL_LONG_TERM.md)、短期優先順位は [ORDER.md](../ORDER.md)。現在の作業は [GOAL.md](GOAL.md) の単一 `## Next Action` が指す [MILESTONES.md](MILESTONES.md) の ready Work と dispatch 指示が正本。
+- 製品目的・境界は [PURPOSE.md](../PURPOSE.md) と [SYSTEM_CONSTITUTION.md](../SYSTEM_CONSTITUTION.md)、worker 入口は [AGENTS.md](../AGENTS.md)、自律候補順は [LOOP.md](../LOOP.md) を参照する。
 - 発火・実行枠・停止は TAS が担う。本書は新しい driver・台帳・通知経路を作らない。
 
 ## 起動・再開
 
-1. `git status` と HEAD を確認し、他担当の変更・index・未公開 commit を保全する。
-2. GOAL/MILESTONES と最新の run 結果から done / waiting / ready を復元し、完了済みの仕事を再生成しない。
-3. ready な作業を 1 件選び、目的・成果・受入条件・変更範囲・必要検証を確定する。
+1. `git status --short --branch` と HEAD を確認し、割り当てられた branch・base を確かめる。
+2. GOAL の単一 pointer を MILESTONES の ready Work と照合し、Task と Acceptance をそのまま作業境界にする。
+3. 実装の根拠はコード・テスト・製品文書から集める。task が不要な backlog や隣接 repo には広げない。
 
 ## 作業と検証
 
-- 1 run = 1 改善。変更ファイルを必要最小限にし、依存追加・大規模リファクタ・複数領域横断の変更を 1 run に混ぜない。
-- 検証は repo 既存の npm script を使う。
-  - `npm run verify:all` — push 前のフルゲート（CI と同構成）。
-  - `npm test -- "<path-regex>"` — 対象テストのみ（coverage は既定で off）。
-  - `npm run type-check` / `npm run lint` / `npm run audit:code-size` — 部分検証。
-- テストがソースを直接読む場合は `import.meta.url` 基準でパスを解決する（`process.cwd()` 基準は構造ガードが FAIL する）。
-- 既存テストを壊したまま commit しない。壊れたら修正するか変更を取り消す。
-- コードを変更しない作業では製品 suite を再実行しない。
+- Work の指定ファイルだけを変更し、Task と Acceptance に書かれていない製品コード・テスト・追跡成果物を触らない。
+- 共通の評価方法は [EVAL.md](../EVAL.md)、Work 固有の条件と確認コマンドは [MILESTONES.md](MILESTONES.md) に置く。コード変更は task が求める既存 npm gate を使い、文書限定変更は製品 suite を再実行しない。
+- テストがソースを直接読む場合は `import.meta.url` 基準でパスを解決する（`process.cwd()` 基準は構造 guard が FAIL する）。
+- commit guard のルール／runner を変更した場合は、`python3 tools/commit_guard.py --install` で preflight と hook を更新し、staged 内容には `python3 tools/commit_guard.py` を実行する。
 
-## 安全境界
+## 安全境界と handoff
 
-- push / force-push / 履歴改変 / タグ・リリース操作 / deploy / 対外送信は、dispatch と repo 規約が明示する経路以外では行わない。
-- 秘密（`.env`・トークン・認証情報）を読み出さず、commit せず、本番 API を実呼び出ししない（モックで検証する）。
-- `SYSTEM_CONSTITUTION.md` の禁止リスト（動画編集・高度アニメーション・画像認識・対話システム・配信共有・多言語対応など）を越える機能を追加しない。
-- `any`・`@ts-ignore`・無理由の `eslint-disable`・テストなしの実装を残さない。
-
-## 引き継ぎ
-
-- 現在の任務のファイルだけを commit する。PR と着地経路は任務の指定に従い、repo 規約で gate を迂回しない。
-- 変更ファイル、実際の検証結果、公開状態、未達の受入条件を報告する。exit 0 だけを完了の証拠にしない。
+- Contracts の `task-outcome-acceptance` と `tas-fleet-scope` に従い、通常のコード・文書変更は設定済み TAS publish route で非 draft PR を公開し、既存 merge scope に渡す。local commit や clean tree だけを完了条件にしない。
+- default branch へ直接 push しない。force-push・履歴改変・タグ・release・deploy・対外送信は行わない。明示的な即時 merge 要件がある場合のみ既存 TAS merge route を使う。
+- 認証・remote・scope を変更して権限を迂回しない。秘密を出力・commit せず、本番 API を呼び出さない。
+- `SYSTEM_CONSTITUTION.md` の禁止リストと TypeScript 規約を守る。
+- 任務のファイルだけを commit し、PR URL、実行した検証と結果、未達の受入条件を報告する。CI 状態は handoff と分け、未確認なら緑と主張しない。
