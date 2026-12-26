@@ -11,6 +11,10 @@
 
 canonical planが適用されるWorkのPlan Refは上記Plan IDを一つだけ指す。事業ID/goal/activity参照はTask Packetに提供・許可されていないため、この計画はリポジトリの既存目的に接続する。
 
+## 選定根拠の履歴
+
+2026-12-11の記録では、LOOP.mdの候補順は `npm test` の失敗、ソース内TODO/FIXME、README/docsと実装の不一致だった。`src/`のTODO/FIXME言及2件は解決済みの記述で、READMEの `npm run transcribe` 説明には実行条件の不一致が記録されていた。製品suiteの公開状態は未確認だった。この日付付き記録は過去の観測として保持し、今回確認したREADMEと実装の根拠は下に記す。
+
 ## マイルストーン
 
 |ID|利用者が得る能力・成果|対象WP|完了ゲート|標準作業枠|
