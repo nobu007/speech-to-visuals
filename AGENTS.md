@@ -281,4 +281,5 @@ git checkout main && git pull
 ## TAS 共通リポ運用標準への接続
 
 - 共通のリポ運用標準（ファイル役割・適用条件・skill 呼出契約）は [tas-repository-standard の標準台帳](https://github.com/jinno0/tas-repository-standard/blob/26bc9b15d701e20893c752c986d85f72d0703a7c/registry/standards.yaml) と [repository-standard-maintenance skill](https://github.com/jinno0/tas-repository-standard/blob/26bc9b15d701e20893c752c986d85f72d0703a7c/skills/repository-standard-maintenance/SKILL.md) が正本。共有規則は本ファイルに複製せず、対象 repo 固有の worker 手順は `docs/DOT.md`、作業の現在地は `docs/GOAL.md` と `docs/MILESTONES.md` に置く。
+- 長期到達点は [docs/GOAL_LONG_TERM.md](docs/GOAL_LONG_TERM.md)、短期Plan IDと順序は [ORDER.md](ORDER.md) が正本。実行時は `docs/GOAL.md` → `docs/MILESTONES.md` → [docs/DOT.md](docs/DOT.md) のWork IDを照合し、既存TAS routeと各gateを維持する。
 - commit 時の宣言的ガードは `COMMIT_GUARD.json`（ルール）と `tools/commit_guard.py`（ランナー）が所有する。ルールは静的チェックのみで、shell コマンドを実行しない。
