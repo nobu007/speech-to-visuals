@@ -45,6 +45,8 @@ Status: ready
 Task: README.mdの`npm run transcribe`コマンド表の説明を、同じREADMEの「音声認識の現状」と`src/transcription/whisper-transcriber.ts`の実装条件に揃える。binaryとmodelの両方が存在する場合だけ実推論を試し、条件不成立または推論失敗時は`placeholder: true`の固定文経路になると記す。変更対象は当該コマンド表行のみ。
 Acceptance: コマンド表行がbinary/model存在gateとplaceholder開示を正確に説明し、無条件の固定文生成という断定がない。変更差分はREADME.mdの当該行のみ。
 
+## Work details and evidence: readme-transcribe-status-align
+
 - **主旨**: README利用者に現在の条件付き文字起こし経路を正確に伝える。
 - **Plan Ref**: `stv-transcription-clarity`。
 - **成果物**: 条件を正しく説明するREADMEのコマンド表1行。
